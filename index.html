@@ -1,0 +1,33 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>ScrapPace</title>
+    <link rel="stylesheet" href="/src/style.css" />
+  </head>
+  <body>
+    <div id="app">
+      <canvas id="game-canvas"></canvas>
+      <aside id="hud">
+        <header>
+          <p class="eyebrow">Haven Gate · Vertical Slice</p>
+          <h1>ScrapPace</h1>
+        </header>
+        <dl id="hud-stats"></dl>
+        <section>
+          <h2>Camera</h2>
+          <p>Left-click move/interact/attack · Left-drag pan · Right-drag orbit · Wheel zoom · WASD pan · Arrows orbit</p>
+        </section>
+        <section>
+          <h2>Haven Gate</h2>
+          <ul id="hud-npcs"></ul>
+        </section>
+      </aside>
+      <aside id="drawer"></aside>
+      <aside id="inventory"></aside>
+      <aside id="combat-hud"></aside>
+    </div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>
