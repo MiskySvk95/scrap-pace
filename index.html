@@ -9,24 +9,61 @@
   <body>
     <div id="app">
       <canvas id="game-canvas"></canvas>
-      <aside id="hud">
-        <header>
-          <p class="eyebrow">Haven Gate · Vertical Slice</p>
-          <h1>ScrapPace</h1>
-        </header>
-        <dl id="hud-stats"></dl>
-        <section>
-          <h2>Camera</h2>
-          <p>Left-click move/interact/attack · Left-drag pan · Right-drag orbit · Wheel zoom · WASD pan · Arrows orbit</p>
-        </section>
-        <section>
-          <h2>Haven Gate</h2>
-          <ul id="hud-npcs"></ul>
-        </section>
+
+      <aside id="zone-plate" class="iron-panel">
+        <strong id="status-zone">HAVEN GATE</strong>
+        <span id="plate-level">LV 1</span>
+        <span id="plate-tick">0.6s TICK</span>
       </aside>
-      <aside id="drawer"></aside>
-      <aside id="inventory"></aside>
-      <aside id="combat-hud"></aside>
+
+      <aside id="radar-cluster">
+        <div class="orb-column" id="status-orbs">
+          <div class="status-orb orb-hp" id="orb-hp" title="Hitpoints">
+            <span class="orb-fill" id="orb-hp-fill"></span>
+            <span class="orb-value" id="orb-hp-value">20/20</span>
+          </div>
+          <div class="status-orb orb-rad" id="orb-rad" title="Radiation / Filter">
+            <span class="orb-fill" id="orb-rad-fill"></span>
+            <span class="orb-value" id="orb-rad-value">0</span>
+          </div>
+          <div class="status-orb orb-spec" id="orb-spec" title="Special Attack">
+            <span class="orb-fill" id="orb-spec-fill"></span>
+            <span class="orb-value" id="orb-spec-value">0</span>
+          </div>
+          <div class="status-orb orb-focus" id="orb-focus" title="Tactical Focus">
+            <span class="orb-fill" id="orb-focus-fill"></span>
+            <span class="orb-value" id="orb-focus-value">OFF</span>
+          </div>
+          <div class="xp-badge" id="xp-badge" title="Combat XP">XP 0</div>
+        </div>
+        <div class="radar-wrap iron-panel">
+          <canvas id="radar-canvas" width="148" height="148" aria-label="Radar minimap"></canvas>
+          <div class="radar-meta">
+            <span id="radar-tile">16, 16</span>
+          </div>
+          <button type="button" id="follow-camera-toggle">Follow Cam</button>
+        </div>
+      </aside>
+
+      <nav id="icon-rail" role="tablist" aria-label="Game panels">
+        <button type="button" data-dock-tab="combat" role="tab" title="Combat / Focus">Cbt</button>
+        <button type="button" data-dock-tab="skills" role="tab" title="Skills">Skl</button>
+        <button type="button" data-dock-tab="inventory" role="tab" title="Inventory">Inv</button>
+        <button type="button" data-dock-tab="gear" role="tab" title="Equipment">Eqp</button>
+        <button type="button" data-dock-tab="contracts" role="tab" title="Contracts">Ctr</button>
+        <button type="button" data-dock-tab="stash" role="tab" title="Stash">Sts</button>
+        <button type="button" data-dock-tab="controls" role="tab" title="Help / Controls">?</button>
+      </nav>
+
+      <section id="dock-drawer" class="iron-panel" hidden>
+        <div id="dock-resize" title="Resize panel"></div>
+        <div id="combat-hud" hidden></div>
+        <div id="skills-panel" hidden></div>
+        <div id="inventory" hidden></div>
+        <div id="drawer"></div>
+      </section>
+
+      <aside id="game-log" class="iron-panel"></aside>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

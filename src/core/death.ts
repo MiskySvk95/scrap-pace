@@ -33,6 +33,7 @@ export interface Gravestone {
   items: ItemStack[];
   remainingTicks: number;
   expired: boolean;
+  zoneId?: string;
 }
 
 export interface DeathState {
@@ -139,6 +140,7 @@ export function applyDeath(options: {
   inventory: Inventory;
   catalog: ItemCatalog;
   tile: TileCoord;
+  zoneId?: string;
 }): DeathApplyResult {
   const carried = collectCarriedItems(
     options.equipment,
@@ -176,6 +178,7 @@ export function applyDeath(options: {
           items: graveItems,
           remainingTicks: GRAVESTONE_DURATION_TICKS,
           expired: false,
+          zoneId: options.zoneId,
         };
   options.death.lastKept = toStacks(kept);
   options.death.lastLost = lostStacks;

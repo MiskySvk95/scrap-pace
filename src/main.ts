@@ -1,10 +1,12 @@
 import "./style.css";
 import {
+  consumeRecentFx,
   createCombatState,
   createCombatTarget,
   disengage,
   engageTarget,
   forcePlayerDown,
+  type CombatFxEvent,
 } from "./core/combat.ts";
 import {
   assignContract,
@@ -37,22 +39,31 @@ import {
   tilesEqual,
   type TileCoord,
 } from "./core/movement.ts";
-import { computeInventoryCapacity, resolveCombatLoadout } from "./core/slots.ts";
+import {
+  FILTER_CHARGE_MAX,
+  computeInventoryCapacity,
+  hasHeadMask,
+  hasNeckFilter,
+  resolveCombatLoadout,
+} from "./core/slots.ts";
+import {
+  findZoneExit,
+  getZone,
+  type ZoneId,
+} from "./core/zones.ts";
 import {
   addToInventory,
   createEmptyInventory,
   createEmptyStash,
-  usedInventorySlots,
+  removeFromInventory,
 } from "./core/stash.ts";
 import { TickEngine, tickWorld } from "./core/ticks.ts";
-import { emptyEquipment } from "./core/types.ts";
 import { levelForXp } from "./core/xp.ts";
+import { emptyEquipment } from "./core/types.ts";
 import {
-  HAVEN_GATE_MARKERS,
   HAVEN_GATE_NPCS,
   HAVEN_GATE_RESPAWN_TILE,
   HAVEN_GATE_TARGETS,
-  HAVEN_GATE_ZONE,
   ITEM_CATALOG,
   KILL_LOOT_TABLE,
   STARTER_EQUIPMENT_IDS,
@@ -60,28 +71,73 @@ import {
   STARTER_STASH_STACKS,
   type WorldMarkerDefinition,
 } from "./data/havenGate.ts";
-import { createGridScene } from "./render/gridScene.ts";
+import { RUSTYARD_ENEMIES, RUSTYARD_TARGETS } from "./data/rustyard.ts";
+import {
+  createGridScene,
+  type ProjectileKind,
+} from "./render/gridScene.ts";
 import { createCombatHud } from "./ui/combatHud.ts";
-import { createDrawer, type GameUiState } from "./ui/drawer.ts";
+import { createDrawer, type DockTabId, type GameUiState } from "./ui/drawer.ts";
+import { createGameLog } from "./ui/gameLog.ts";
 import { createInventoryPanel } from "./ui/inventoryPanel.ts";
+import { createRadarHud, type RadarBlip } from "./ui/radarHud.ts";
+import { createSkillsPanel } from "./ui/skillsPanel.ts";
+import { createStatusOrbs } from "./ui/statusOrbs.ts";
 
 const canvasEl = document.querySelector<HTMLCanvasElement>("#game-canvas");
-const statsEl = document.querySelector<HTMLDListElement>("#hud-stats");
-const npcListEl = document.querySelector<HTMLUListElement>("#hud-npcs");
+const zoneEl = document.querySelector<HTMLElement>("#status-zone");
+const plateLevelEl = document.querySelector<HTMLElement>("#plate-level");
+const plateTickEl = document.querySelector<HTMLElement>("#plate-tick");
+const xpBadgeEl = document.querySelector<HTMLElement>("#xp-badge");
+const radarTileEl = document.querySelector<HTMLElement>("#radar-tile");
+const radarCanvasEl = document.querySelector<HTMLCanvasElement>("#radar-canvas");
+const orbsEl = document.querySelector<HTMLElement>("#status-orbs");
 const drawerEl = document.querySelector<HTMLElement>("#drawer");
 const inventoryEl = document.querySelector<HTMLElement>("#inventory");
 const combatEl = document.querySelector<HTMLElement>("#combat-hud");
+const skillsEl = document.querySelector<HTMLElement>("#skills-panel");
+const logEl = document.querySelector<HTMLElement>("#game-log");
+const dockDrawerEl = document.querySelector<HTMLElement>("#dock-drawer");
+const dockTabsEl = document.querySelector<HTMLElement>("#icon-rail");
+const dockResizeEl = document.querySelector<HTMLElement>("#dock-resize");
 
-if (!canvasEl || !statsEl || !npcListEl || !drawerEl || !inventoryEl || !combatEl) {
+if (
+  !canvasEl ||
+  !zoneEl ||
+  !plateLevelEl ||
+  !plateTickEl ||
+  !xpBadgeEl ||
+  !radarTileEl ||
+  !radarCanvasEl ||
+  !orbsEl ||
+  !drawerEl ||
+  !inventoryEl ||
+  !combatEl ||
+  !skillsEl ||
+  !logEl ||
+  !dockDrawerEl ||
+  !dockTabsEl ||
+  !dockResizeEl
+) {
   throw new Error("ScrapPace HUD markup is missing");
 }
 
 const canvas = canvasEl;
-const stats = statsEl;
-const npcList = npcListEl;
+const zoneHeading = zoneEl;
+const plateLevel = plateLevelEl;
+const plateTick = plateTickEl;
+const xpBadge = xpBadgeEl;
+const radarTile = radarTileEl;
+const radarCanvas = radarCanvasEl;
+const orbsRoot = orbsEl;
 const drawerRoot = drawerEl;
 const inventoryRoot = inventoryEl;
 const combatRoot = combatEl;
+const skillsRoot = skillsEl;
+const logRoot = logEl;
+const dockDrawer = dockDrawerEl;
+const dockTabs = dockTabsEl;
+const dockResize = dockResizeEl;
 
 const equipment = emptyEquipment();
 for (const [slot, itemId] of Object.entries(STARTER_EQUIPMENT_IDS)) {
@@ -110,27 +166,45 @@ const uiState: GameUiState = {
   equipment,
   ownedItemIds: new Set<string>(),
   catalog: ITEM_CATALOG,
-  zoneRadiation: HAVEN_GATE_ZONE.radiation,
+  zoneRadiation: 0,
+  filterCharges: 0,
   beltOwned: true,
   instantInteract: false,
-  status: "Click a marker or open Stash / Gear.",
+  status: "Click a marker or open a panel tab.",
   activeDrawerTab: "weapons_armor",
+  activeDockTab: null,
   drawerOpen: false,
   npc: null,
 };
 
 const combat = createCombatState(
-  HAVEN_GATE_TARGETS.map((target) => createCombatTarget(target)),
+  [...HAVEN_GATE_TARGETS, ...RUSTYARD_TARGETS].map((target) =>
+    createCombatTarget(target),
+  ),
 );
 const contracting = createContractingState();
 const death = createDeathState();
-const groundLoot = createGroundLootState();
+const lootByZone = {
+  haven_gate: createGroundLootState(),
+  rustyard: createGroundLootState(),
+};
+let currentZoneId: ZoneId = "haven_gate";
+let groundLoot = lootByZone.haven_gate;
+const radiation = { filterCharges: 0 };
 const lootMarkerIds = new Set<string>();
 
 const bounds = {
-  width: HAVEN_GATE_ZONE.width,
-  height: HAVEN_GATE_ZONE.height,
+  width: getZone(currentZoneId).width,
+  height: getZone(currentZoneId).height,
 };
+
+function currentZone() {
+  return getZone(currentZoneId);
+}
+
+function currentMarkers(): readonly WorldMarkerDefinition[] {
+  return currentZone().markers;
+}
 
 let player: TileCoord = { ...HAVEN_GATE_RESPAWN_TILE };
 let destination: TileCoord | null = null;
@@ -172,6 +246,9 @@ function gravestoneMarker(): WorldMarkerDefinition | null {
   if (!grave || grave.expired) {
     return null;
   }
+  if (grave.zoneId && grave.zoneId !== currentZoneId) {
+    return null;
+  }
   return {
     id: GRAVESTONE_MARKER_ID,
     label: `Gravestone (${grave.remainingTicks})`,
@@ -197,7 +274,7 @@ function groundLootMarker(markerId: string): WorldMarkerDefinition | undefined {
 
 function findMarker(markerId: string): WorldMarkerDefinition | undefined {
   return (
-    HAVEN_GATE_MARKERS.find((entry) => entry.id === markerId) ??
+    currentMarkers().find((entry) => entry.id === markerId) ??
     (markerId === GRAVESTONE_MARKER_ID ? gravestoneMarker() ?? undefined : undefined) ??
     groundLootMarker(markerId)
   );
@@ -205,7 +282,7 @@ function findMarker(markerId: string): WorldMarkerDefinition | undefined {
 
 function lootTiles(): Record<string, TileCoord> {
   const tiles: Record<string, TileCoord> = {};
-  for (const marker of HAVEN_GATE_MARKERS) {
+  for (const marker of currentMarkers()) {
     if (marker.targetId) {
       tiles[marker.targetId] = marker.tile;
     }
@@ -214,7 +291,62 @@ function lootTiles(): Record<string, TileCoord> {
 }
 
 function targetTile(targetId: string): TileCoord | null {
-  return HAVEN_GATE_MARKERS.find((marker) => marker.targetId === targetId)?.tile ?? null;
+  return currentMarkers().find((marker) => marker.targetId === targetId)?.tile ?? null;
+}
+
+function targetMarkerId(targetId: string): string | undefined {
+  return currentMarkers().find((marker) => marker.targetId === targetId)?.id;
+}
+
+function projectileForWeapon(
+  weaponClass: CombatFxEvent["weaponClass"],
+): ProjectileKind | null {
+  if (weaponClass === "bow") {
+    return "arrow";
+  }
+  if (weaponClass === "crossbow") {
+    return "bolt";
+  }
+  if (weaponClass === "javelin") {
+    return "javelin";
+  }
+  if (weaponClass === "thrown") {
+    return "thrown";
+  }
+  return null;
+}
+
+function playTickCombatFx(
+  events: readonly CombatFxEvent[],
+  playerTile: TileCoord,
+  tilesByTarget: Record<string, TileCoord>,
+): void {
+  for (const event of events) {
+    const enemyTile = tilesByTarget[event.targetId];
+    if (!enemyTile) {
+      continue;
+    }
+    if (event.source === "player") {
+      scene.playCombatFx({
+        from: playerTile,
+        to: enemyTile,
+        projectile: projectileForWeapon(event.weaponClass),
+        hit: event.hit,
+        damage: event.damage,
+        flash: "target",
+        targetMarkerId: targetMarkerId(event.targetId),
+      });
+      continue;
+    }
+    scene.playCombatFx({
+      from: enemyTile,
+      to: playerTile,
+      projectile: event.attackStyle === "projectile" ? "enemy" : null,
+      hit: event.hit,
+      damage: event.damage,
+      flash: "player",
+    });
+  }
 }
 
 function combatRange(): number {
@@ -233,12 +365,14 @@ function targetInRange(targetId: string): boolean {
 }
 
 function syncTargetMarkers(): void {
-  for (const marker of HAVEN_GATE_MARKERS) {
+  for (const marker of currentMarkers()) {
     if (!marker.targetId) {
       continue;
     }
     const target = combat.targets[marker.targetId];
-    scene.setMarkerVisible(marker.id, Boolean(target && target.hp > 0));
+    const alive = Boolean(target && target.hp > 0);
+    scene.setMarkerVisible(marker.id, alive);
+    scene.setMarkerHp(marker.id, alive && target ? target.hp : null, target?.maxHp);
   }
 }
 
@@ -277,24 +411,156 @@ function syncGroundLootMarkers(): void {
 }
 
 function renderHud(tick: number): void {
-  stats.innerHTML = `
-    <dt>Zone</dt><dd>${HAVEN_GATE_ZONE.name}</dd>
-    <dt>Tick</dt><dd>${tick}</dd>
-    <dt>Level</dt><dd>${levelForXp(combat.playerXp)}</dd>
-    <dt>Inventory</dt><dd>${usedInventorySlots(uiState.inventory)} / ${currentCapacity()}</dd>
-    <dt>Radiation</dt><dd>${uiState.zoneRadiation}</dd>
-    <dt>Tile</dt><dd>${player.x}, ${player.z}</dd>
-  `;
+  zoneHeading.textContent = currentZone().name.toUpperCase();
+  plateLevel.textContent = `LV ${levelForXp(combat.playerXp)}`;
+  plateTick.textContent = `0.6s TICK ${tick}`;
+  xpBadge.textContent = `XP ${combat.playerXp}`;
+  radarTile.textContent = `${player.x}, ${player.z}`;
+  statusOrbs.render();
+  scene.setPlayerHp(combat.playerHp, combat.playerMaxHp);
+  scene.setPlayerEquipment(
+    uiState.equipment,
+    ITEM_CATALOG,
+    uiState.ownedItemIds,
+  );
 }
 
-function respawnInHaven(): void {
-  player = { ...HAVEN_GATE_RESPAWN_TILE };
+function renderDock(): void {
+  dockDrawer.hidden = !uiState.drawerOpen;
+  combatRoot.hidden = uiState.activeDockTab !== "combat" || uiState.npc !== null;
+  skillsRoot.hidden = uiState.activeDockTab !== "skills" || uiState.npc !== null;
+  inventoryRoot.hidden = uiState.activeDockTab !== "inventory" || uiState.npc !== null;
+  for (const button of dockTabs.querySelectorAll<HTMLButtonElement>("[data-dock-tab]")) {
+    const tab = button.dataset.dockTab as DockTabId | undefined;
+    button.classList.toggle("active", tab === uiState.activeDockTab && uiState.npc === null);
+    button.setAttribute("aria-selected", tab === uiState.activeDockTab ? "true" : "false");
+  }
+}
+
+function renderZoneChrome(): void {
+  const zone = currentZone();
+  zoneHeading.textContent = zone.name.toUpperCase();
+  const helpZoneHeading = document.querySelector<HTMLElement>("#help-zone-heading");
+  const helpZoneNotes = document.querySelector<HTMLUListElement>("#help-zone-notes");
+  if (!helpZoneHeading || !helpZoneNotes) {
+    return;
+  }
+  helpZoneHeading.textContent = zone.name;
+  helpZoneNotes.innerHTML = "";
+  if (currentZoneId === "haven_gate") {
+    for (const npc of HAVEN_GATE_NPCS) {
+      const item = document.createElement("li");
+      item.textContent = `${npc.name} — ${npc.summary}`;
+      item.title = npc.summary;
+      helpZoneNotes.append(item);
+    }
+    return;
+  }
+  for (const enemy of RUSTYARD_ENEMIES) {
+    const item = document.createElement("li");
+    item.textContent = `${enemy.name} — Lv ${enemy.level} · ${enemy.hitpoints} HP · radiation ${zone.radiation}`;
+    item.title = item.textContent;
+    helpZoneNotes.append(item);
+  }
+}
+
+function radarBlips(): RadarBlip[] {
+  const blips: RadarBlip[] = currentMarkers().map((marker) => ({
+    id: marker.id,
+    tile: marker.tile,
+    kind:
+      marker.kind === "npc" ||
+      marker.kind === "target" ||
+      marker.kind === "gate" ||
+      marker.kind === "stash"
+        ? marker.kind
+        : "other",
+    visible: marker.targetId ? (combat.targets[marker.targetId]?.hp ?? 0) > 0 : true,
+  }));
+  const grave = gravestoneMarker();
+  if (grave) {
+    blips.push({ id: grave.id, tile: grave.tile, kind: "other" });
+  }
+  for (const pile of groundLoot.piles) {
+    blips.push({ id: pile.id, tile: pile.tile, kind: "other" });
+  }
+  return blips;
+}
+
+function maybeSeatFilter(): void {
+  if (uiState.zoneRadiation <= 0) {
+    return;
+  }
+  if (!hasHeadMask(uiState.equipment, ITEM_CATALOG)) {
+    return;
+  }
+  if (uiState.equipment.NECK === "scrap_filter" && radiation.filterCharges > 0) {
+    uiState.filterCharges = radiation.filterCharges;
+    return;
+  }
+  const removed = removeFromInventory(uiState.inventory, "scrap_filter", 1);
+  if (!removed.ok) {
+    if (uiState.equipment.NECK === "scrap_filter") {
+      uiState.equipment.NECK = null;
+    }
+    radiation.filterCharges = 0;
+    uiState.filterCharges = 0;
+    refreshOwned();
+    return;
+  }
+  uiState.equipment.NECK = "scrap_filter";
+  radiation.filterCharges = FILTER_CHARGE_MAX;
+  uiState.filterCharges = radiation.filterCharges;
+  refreshOwned();
+}
+
+function applyZone(zoneId: ZoneId, arriveTile: TileCoord): void {
+  currentZoneId = zoneId;
+  groundLoot = lootByZone[zoneId];
+  const zone = currentZone();
+  bounds.width = zone.width;
+  bounds.height = zone.height;
+  uiState.zoneRadiation = zone.radiation;
+  player = { ...arriveTile };
   lastPlayerTile = { ...player };
   destination = null;
   pendingMarkerId = null;
   pendingTargetId = null;
-  scene.setPlayerTile(player);
+  if (combat.targetId) {
+    disengage(combat);
+  }
+  lootMarkerIds.clear();
+  maybeSeatFilter();
+  scene.loadZone({
+    markers: zone.markers,
+    mood: zone.mood,
+    startTile: player,
+  });
   scene.setDestination(null);
+  renderZoneChrome();
+  syncTargetMarkers();
+  syncGravestoneMarker();
+  syncGroundLootMarkers();
+}
+
+function tryUseGate(markerId: string): boolean {
+  const exit = findZoneExit(markerId);
+  if (!exit || exit.from !== currentZoneId) {
+    return false;
+  }
+  applyZone(exit.to, exit.arriveTile);
+  const next = currentZone();
+  const message =
+    next.radiation > 0
+      ? `Entered ${next.name}. Radiation ${next.radiation}.`
+      : `Returned to ${next.name}.`;
+  drawer.setStatus(message);
+  appendCombatLog([message]);
+  return true;
+}
+
+function respawnInHaven(): void {
+  applyZone("haven_gate", HAVEN_GATE_RESPAWN_TILE);
 }
 
 function handleDeathIfNeeded(): boolean {
@@ -308,6 +574,7 @@ function handleDeathIfNeeded(): boolean {
     inventory: uiState.inventory,
     catalog: ITEM_CATALOG,
     tile: player,
+    zoneId: currentZoneId,
   });
   refreshOwned();
   respawnInHaven();
@@ -387,11 +654,17 @@ function openMarker(markerId: string): void {
   }
   if (marker.kind === "stash") {
     drawer.openStash();
+    renderDock();
+    return;
+  }
+  if (marker.kind === "gate") {
+    tryUseGate(marker.id);
     return;
   }
   const npc = HAVEN_GATE_NPCS.find((entry) => entry.id === marker.npcId);
   if (npc) {
     drawer.openNpc(npc);
+    renderDock();
   }
 }
 
@@ -419,6 +692,15 @@ function tryPickupLootUnderfoot(): void {
   }
 }
 
+function tryUseGateUnderfoot(): void {
+  const gate = currentMarkers().find(
+    (marker) => marker.kind === "gate" && tilesEqual(player, marker.tile),
+  );
+  if (gate) {
+    tryUseGate(gate.id);
+  }
+}
+
 function tryOpenPendingMarker(): void {
   if (!pendingMarkerId) {
     return;
@@ -429,7 +711,7 @@ function tryOpenPendingMarker(): void {
     return;
   }
   const reached =
-    marker.kind === "ground_loot"
+    marker.kind === "ground_loot" || marker.kind === "gate"
       ? uiState.instantInteract || tilesEqual(player, marker.tile)
       : uiState.instantInteract || isInInteractRange(player, marker.tile);
   if (reached) {
@@ -452,6 +734,7 @@ const drawer = createDrawer(
     combatHud.render();
     inventoryPanel.render();
     renderHud(engine.currentTick);
+    renderDock();
   },
   {
     assignContract: () => {
@@ -517,6 +800,25 @@ const combatHud = createCombatHud(
     contract: contractSummary(contracting),
     gravestone: gravestoneSummary(death),
   }),
+  () => uiState.inventory,
+  () => {
+    statusOrbs.render();
+    gameLog.render(combat.log);
+  },
+);
+
+const skillsPanel = createSkillsPanel(skillsRoot, () => combat.playerXp);
+const gameLog = createGameLog(logRoot);
+const statusOrbs = createStatusOrbs(orbsRoot, () => ({
+  combat,
+  zoneRadiation: uiState.zoneRadiation,
+  filterCharges: radiation.filterCharges,
+  filterEquipped: hasNeckFilter(uiState.equipment, ITEM_CATALOG),
+  maskEquipped: hasHeadMask(uiState.equipment, ITEM_CATALOG),
+}));
+
+const followCameraBtn = document.querySelector<HTMLButtonElement>(
+  "#follow-camera-toggle",
 );
 
 const engine = new TickEngine({
@@ -532,6 +834,7 @@ const engine = new TickEngine({
       tryOpenPendingMarker();
       tryEngagePendingTarget();
       tryPickupLootUnderfoot();
+      tryUseGateUnderfoot();
     }
     syncTargetMarkers();
     syncGravestoneMarker();
@@ -539,15 +842,19 @@ const engine = new TickEngine({
     renderHud(snapshot.tick);
     combatHud.render();
     inventoryPanel.render();
-    if (uiState.drawerOpen) {
-      drawer.render();
-    }
+    skillsPanel.render();
+    drawer.render();
+    gameLog.render(combat.log);
+    renderDock();
   },
 });
 
 engine.subscribe(() => {
   refreshOwned();
+  radiation.filterCharges = uiState.filterCharges;
   const activeId = combat.targetId;
+  const playerTileAtTick = { ...player };
+  const tilesByTarget = lootTiles();
   const result = tickWorld({
     combat,
     combatTick: {
@@ -555,6 +862,7 @@ engine.subscribe(() => {
       catalog: ITEM_CATALOG,
       zoneRadiation: uiState.zoneRadiation,
       inRange: activeId ? targetInRange(activeId) || uiState.instantInteract : false,
+      inventory: uiState.inventory,
     },
     contracting,
     death,
@@ -566,10 +874,14 @@ engine.subscribe(() => {
     lootTable: KILL_LOOT_TABLE,
     lootTiles: lootTiles(),
     groundLoot,
+    radiation,
+    zoneId: currentZoneId,
   });
+  uiState.filterCharges = radiation.filterCharges;
   if (result.log.length > 0) {
     appendCombatLog(result.log);
   }
+  playTickCombatFx(consumeRecentFx(combat), playerTileAtTick, tilesByTarget);
   if (result.died) {
     refreshOwned();
     respawnInHaven();
@@ -579,20 +891,12 @@ engine.subscribe(() => {
   syncGroundLootMarkers();
 });
 
-for (const npc of HAVEN_GATE_NPCS) {
-  const item = document.createElement("li");
-  item.textContent = `${npc.name} — ${npc.summary}`;
-  npcList.append(item);
-}
-
-renderHud(engine.currentTick);
-
 const scene = createGridScene({
   canvas,
-  widthTiles: HAVEN_GATE_ZONE.width,
-  heightTiles: HAVEN_GATE_ZONE.height,
+  widthTiles: currentZone().width,
+  heightTiles: currentZone().height,
   startTile: player,
-  markers: HAVEN_GATE_MARKERS,
+  markers: currentMarkers(),
   onTileClick: (tile) => {
     pendingMarkerId = null;
     pendingTargetId = null;
@@ -640,8 +944,8 @@ const scene = createGridScene({
     if (combat.targetId) {
       disengage(combat);
     }
-    const lootClick = marker.kind === "ground_loot";
-    const inLootRange = lootClick
+    const standOnTile = marker.kind === "ground_loot" || marker.kind === "gate";
+    const inLootRange = standOnTile
       ? tilesEqual(player, marker.tile)
       : isInInteractRange(player, marker.tile);
     if (uiState.instantInteract || inLootRange) {
@@ -651,7 +955,7 @@ const scene = createGridScene({
       openMarker(markerId);
       return;
     }
-    const approach = lootClick
+    const approach = standOnTile
       ? marker.tile
       : nearestApproachTile(player, marker.tile, bounds);
     pendingMarkerId = markerId;
@@ -661,12 +965,79 @@ const scene = createGridScene({
   },
 });
 
+function renderFollowCameraButton(): void {
+  if (!followCameraBtn) {
+    return;
+  }
+  const on = scene.getFollowCamera();
+  followCameraBtn.textContent = on ? "Follow Cam" : "Free Cam";
+  followCameraBtn.classList.toggle("active", on);
+}
+
+followCameraBtn?.addEventListener("click", () => {
+  scene.setFollowCamera(!scene.getFollowCamera());
+  renderFollowCameraButton();
+});
+renderFollowCameraButton();
+
+dockTabs.addEventListener("click", (event) => {
+  const button = (event.target as HTMLElement | null)?.closest<HTMLButtonElement>(
+    "[data-dock-tab]",
+  );
+  const tab = button?.dataset.dockTab as DockTabId | undefined;
+  if (!tab) {
+    return;
+  }
+  drawer.openDockTab(uiState.activeDockTab === tab && uiState.npc === null ? null : tab);
+  inventoryPanel.render();
+  skillsPanel.render();
+  combatHud.render();
+  renderDock();
+});
+
+let dockWidth = 300;
+function applyDockWidth(width: number): void {
+  dockWidth = Math.min(320, Math.max(280, width));
+  document.documentElement.style.setProperty("--dock-width", `${dockWidth}px`);
+}
+
+dockResize.addEventListener("pointerdown", (event) => {
+  event.preventDefault();
+  const startX = event.clientX;
+  const startWidth = dockWidth;
+  const onMove = (moveEvent: PointerEvent) => {
+    applyDockWidth(startWidth + (startX - moveEvent.clientX));
+  };
+  const onUp = () => {
+    window.removeEventListener("pointermove", onMove);
+    window.removeEventListener("pointerup", onUp);
+  };
+  window.addEventListener("pointermove", onMove);
+  window.addEventListener("pointerup", onUp);
+});
+
+const radar = createRadarHud(radarCanvas, () => ({
+  player,
+  yaw: scene.getCameraState().yaw,
+  width: currentZone().width,
+  height: currentZone().height,
+  blips: radarBlips(),
+}));
+
+renderZoneChrome();
 syncTargetMarkers();
 syncGroundLootMarkers();
 inventoryPanel.render();
+skillsPanel.render();
+combatHud.render();
+drawer.render();
+gameLog.render(combat.log);
+renderHud(engine.currentTick);
+renderDock();
 engine.start();
 
 window.addEventListener("beforeunload", () => {
   engine.stop();
+  radar.dispose();
   scene.dispose();
 });

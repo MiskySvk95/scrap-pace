@@ -1,5 +1,28 @@
 import * as THREE from "three";
 import type { TileCoord } from "../core/movement.ts";
+import type { EquipmentMap, ItemCatalog } from "../core/types.ts";
+import {
+  applyHumanoidEquipment,
+  humanoidRigFrom,
+  setHumanoidMotion,
+  tickHumanoid,
+} from "./humanoidBuilder.ts";
+import {
+  swapWithHavenGateOverride,
+  tagPickableMeshes,
+} from "./modelLoader.ts";
+import { placeHavenScenery } from "./havenScenery.ts";
+import {
+  createBarrelProp,
+  createBarrierProp,
+  createMarkerPlaceholder,
+  createPlayerPlaceholder,
+  createWreckProp,
+  disposeObject3D,
+  placeholderKindForMarker,
+} from "./placeholders.ts";
+import { createDirtTexture, type TerrainPalette } from "./terrain.ts";
+import { flatStandard, isFlatShadedMaterial } from "./materials.ts";
 
 export interface SceneMarker {
   id: string;
@@ -29,6 +52,33 @@ export interface GridSceneHandle {
   setMarkerVisible: (markerId: string, visible: boolean) => void;
   upsertMarker: (marker: SceneMarker) => void;
   removeMarker: (markerId: string) => void;
+  loadZone: (options: {
+    markers: readonly SceneMarker[];
+    mood: TerrainPalette;
+    startTile: TileCoord;
+  }) => void;
+  setFollowCamera: (enabled: boolean) => void;
+  getFollowCamera: () => boolean;
+  playCombatFx: (fx: CombatFxPlay) => void;
+  setMarkerHp: (markerId: string, hp: number | null, maxHp?: number) => void;
+  setPlayerHp: (hp: number, maxHp: number) => void;
+  setPlayerEquipment: (
+    equipment: EquipmentMap,
+    catalog: ItemCatalog,
+    ownedItemIds?: ReadonlySet<string>,
+  ) => void;
+}
+
+export type ProjectileKind = "arrow" | "bolt" | "javelin" | "thrown" | "enemy";
+
+export interface CombatFxPlay {
+  from: TileCoord;
+  to: TileCoord;
+  projectile: ProjectileKind | null;
+  hit: boolean;
+  damage: number;
+  flash: "player" | "target";
+  targetMarkerId?: string;
 }
 
 export interface CameraState {
@@ -44,36 +94,118 @@ const MAX_DISTANCE = 48;
 const MIN_PITCH = 0.35;
 const MAX_PITCH = 1.35;
 const CLICK_THRESHOLD_PX = 5;
+const HAVEN_SKY = 0xc4a07a;
+const RUSTYARD_SKY = 0xb8834a;
+const FOLLOW_RESUME_MS = 1800;
+const FOLLOW_LERP = 0.14;
 
 interface MarkerView {
   id: string;
   tile: TileCoord;
-  mesh: THREE.Mesh;
+  root: THREE.Group;
+  pickMeshes: THREE.Mesh[];
+  materials: THREE.MeshStandardMaterial[];
   label: THREE.Sprite;
-  material: THREE.MeshLambertMaterial;
+  markerVisible: boolean;
+  hpBar: THREE.Sprite | null;
+  hp: number | null;
+  maxHp: number | null;
 }
 
 function createLabelSprite(text: string): THREE.Sprite {
   const canvas = document.createElement("canvas");
-  canvas.width = 384;
-  canvas.height = 64;
+  canvas.width = 256;
+  canvas.height = 40;
   const ctx = canvas.getContext("2d");
   if (!ctx) {
     throw new Error("Could not create marker label canvas");
   }
   ctx.clearRect(0, 0, canvas.width, canvas.height);
-  ctx.fillStyle = "rgba(18, 20, 16, 0.82)";
-  ctx.strokeStyle = "#c4a15a";
-  ctx.lineWidth = 3;
+  ctx.fillStyle = "rgba(16, 15, 12, 0.42)";
   ctx.beginPath();
-  ctx.roundRect(8, 10, 368, 44, 8);
+  ctx.roundRect(6, 8, 244, 24, 5);
   ctx.fill();
-  ctx.stroke();
-  ctx.fillStyle = "#e6ead8";
-  ctx.font = "600 20px Segoe UI, sans-serif";
+  ctx.fillStyle = "rgba(214, 206, 184, 0.78)";
+  ctx.font = "500 13px Consolas, monospace";
   ctx.textAlign = "center";
   ctx.textBaseline = "middle";
-  ctx.fillText(text, 192, 33, 348);
+  ctx.fillText(text, 128, 20, 232);
+
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+    opacity: 0.82,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(1.85, 0.34, 1);
+  sprite.center.set(0.5, 0);
+  return sprite;
+}
+
+function setLabelShown(view: MarkerView, shown: boolean | "dim"): void {
+  view.label.visible = view.markerVisible;
+  const material = view.label.material;
+  material.opacity = shown === true ? 0.78 : shown === "dim" ? 0.28 : 0;
+  material.depthWrite = false;
+}
+
+function createHpBarSprite(hp: number, maxHp: number): THREE.Sprite {
+  const canvas = document.createElement("canvas");
+  canvas.width = 64;
+  canvas.height = 12;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Could not create HP bar canvas");
+  }
+  const ratio = Math.max(0, Math.min(1, hp / Math.max(maxHp, 1)));
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = "rgba(12, 12, 10, 0.82)";
+  ctx.fillRect(0, 2, 64, 8);
+  ctx.fillStyle = ratio > 0.35 ? "#39ff14" : "#d44538";
+  ctx.fillRect(1, 3, Math.round(62 * ratio), 6);
+  const texture = new THREE.CanvasTexture(canvas);
+  texture.needsUpdate = true;
+  const material = new THREE.SpriteMaterial({
+    map: texture,
+    transparent: true,
+    depthTest: false,
+  });
+  const sprite = new THREE.Sprite(material);
+  sprite.scale.set(0.78, 0.14, 1);
+  sprite.center.set(0.5, 0);
+  return sprite;
+}
+
+function disposeSpriteMaps(sprite: THREE.Sprite): void {
+  const material = sprite.material;
+  material.map?.dispose();
+  material.dispose();
+}
+
+function createHitSplatSprite(text: string, hit: boolean): THREE.Sprite {
+  const canvas = document.createElement("canvas");
+  canvas.width = 256;
+  canvas.height = 96;
+  const ctx = canvas.getContext("2d");
+  if (!ctx) {
+    throw new Error("Could not create hit splat canvas");
+  }
+  ctx.clearRect(0, 0, canvas.width, canvas.height);
+  ctx.fillStyle = hit ? "rgba(92, 28, 18, 0.9)" : "rgba(28, 40, 62, 0.88)";
+  ctx.strokeStyle = hit ? "#ff9900" : "#8aa0c4";
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.roundRect(18, 22, 220, 52, 8);
+  ctx.fill();
+  ctx.stroke();
+  ctx.fillStyle = hit ? "#ffb15a" : "#c5d4ea";
+  ctx.font = "700 32px Consolas, monospace";
+  ctx.textAlign = "center";
+  ctx.textBaseline = "middle";
+  ctx.fillText(text, 128, 50, 220);
 
   const texture = new THREE.CanvasTexture(canvas);
   texture.needsUpdate = true;
@@ -83,9 +215,71 @@ function createLabelSprite(text: string): THREE.Sprite {
     depthTest: false,
   });
   const sprite = new THREE.Sprite(material);
-  sprite.scale.set(3.1, 0.58, 1);
-  sprite.center.set(0.5, 0);
+  sprite.scale.set(1.15, 0.42, 1);
+  sprite.center.set(0.5, 0.5);
   return sprite;
+}
+
+function createProjectileMesh(kind: ProjectileKind): THREE.Group {
+  const root = new THREE.Group();
+  const shaftColor =
+    kind === "enemy" ? 0x3a342c : kind === "bolt" ? 0x6a5a48 : 0x8a7048;
+  const tipColor =
+    kind === "enemy" ? 0xc4a15a : kind === "arrow" ? 0xe8d48a : 0xd8c48a;
+  const shaftLen = kind === "javelin" || kind === "thrown" ? 0.86 : 0.64;
+  const shaftRad = kind === "javelin" || kind === "thrown" ? 0.055 : 0.032;
+  const shaft = new THREE.Mesh(
+    new THREE.CylinderGeometry(shaftRad, shaftRad, shaftLen, 6),
+    flatStandard(shaftColor),
+  );
+  shaft.rotation.x = Math.PI / 2;
+  root.add(shaft);
+
+  const tip = new THREE.Mesh(
+    new THREE.ConeGeometry(shaftRad * 1.8, kind === "thrown" ? 0.16 : 0.12, 6),
+    flatStandard(tipColor, {
+      emissive: kind === "enemy" ? 0x6a4a18 : 0x443311,
+    }),
+  );
+  tip.rotation.x = Math.PI / 2;
+  tip.position.z = shaftLen / 2 + 0.05;
+  root.add(tip);
+
+  if (kind === "arrow" || kind === "bolt") {
+    const fletch = new THREE.Mesh(
+      new THREE.BoxGeometry(0.14, 0.02, 0.16),
+      flatStandard(kind === "arrow" ? 0xfff1b8 : 0xf0d48a, {
+        emissive: 0x886633,
+      }),
+    );
+    fletch.position.z = -shaftLen / 2 + 0.04;
+    root.add(fletch);
+  } else if (kind === "thrown") {
+    const blade = new THREE.Mesh(
+      new THREE.BoxGeometry(0.16, 0.02, 0.22),
+      flatStandard(0x9a9080),
+    );
+    blade.position.z = shaftLen / 2 - 0.02;
+    blade.rotation.z = 0.4;
+    root.add(blade);
+  }
+
+  root.traverse((object) => {
+    if (object instanceof THREE.Mesh) {
+      object.castShadow = false;
+      object.receiveShadow = false;
+    }
+  });
+  return root;
+}
+
+function faceYaw(from: { x: number; z: number }, to: { x: number; z: number }): number | null {
+  const dx = to.x - from.x;
+  const dz = to.z - from.z;
+  if (dx === 0 && dz === 0) {
+    return null;
+  }
+  return Math.atan2(dx, dz);
 }
 
 /**
@@ -107,18 +301,31 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     antialias: true,
   });
   renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setClearColor(0x1a1d16, 1);
+  renderer.setClearColor(HAVEN_SKY, 1);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
   const scene = new THREE.Scene();
-  scene.fog = new THREE.Fog(0x1a1d16, 28, 70);
+  scene.background = new THREE.Color(HAVEN_SKY);
+  scene.fog = new THREE.FogExp2(HAVEN_SKY, 0.028);
 
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
 
-  const hemi = new THREE.HemisphereLight(0xdde6c8, 0x3a3328, 0.85);
-  const sun = new THREE.DirectionalLight(0xffe2b0, 1.05);
-  sun.position.set(12, 22, 8);
+  const hemi = new THREE.HemisphereLight(0xf0d2a8, 0x5a4634, 0.88);
+  const sun = new THREE.DirectionalLight(0xffd4a0, 1.28);
+  sun.position.set(14, 24, 10);
+  sun.castShadow = true;
+  sun.shadow.mapSize.set(2048, 2048);
+  sun.shadow.camera.near = 2;
+  sun.shadow.camera.far = 70;
+  sun.shadow.camera.left = -24;
+  sun.shadow.camera.right = 24;
+  sun.shadow.camera.top = 24;
+  sun.shadow.camera.bottom = -24;
+  sun.shadow.bias = -0.0004;
+  sun.shadow.normalBias = 0.03;
   scene.add(hemi, sun);
 
   const ground = new THREE.Group();
@@ -126,27 +333,24 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
 
   const tileGeo = new THREE.PlaneGeometry(tileSize * 0.96, tileSize * 0.96);
   tileGeo.rotateX(-Math.PI / 2);
+  const pickMat = new THREE.MeshBasicMaterial({ visible: false });
 
-  const lightMat = new THREE.MeshLambertMaterial({ color: 0x4d5840 });
-  const darkMat = new THREE.MeshLambertMaterial({ color: 0x3a4332 });
-  const ruinMat = new THREE.MeshLambertMaterial({ color: 0x6a5a45 });
-  const playerMat = new THREE.MeshLambertMaterial({ color: 0x7ec8a3 });
   const hoverMat = new THREE.MeshBasicMaterial({
-    color: 0xd8e7a8,
+    color: 0xf0e2a8,
     transparent: true,
-    opacity: 0.38,
+    opacity: 0.48,
     depthWrite: false,
   });
   const destMat = new THREE.MeshBasicMaterial({
     color: 0xe0a14a,
     transparent: true,
-    opacity: 0.55,
+    opacity: 0.62,
     depthWrite: false,
   });
   const markerHoverMat = new THREE.MeshBasicMaterial({
     color: 0xf0d48a,
     transparent: true,
-    opacity: 0.5,
+    opacity: 0.55,
     depthWrite: false,
   });
 
@@ -157,42 +361,168 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     };
   }
 
+  let dirtTexture = createDirtTexture(widthTiles, heightTiles, "haven");
+  const terrainGeo = new THREE.PlaneGeometry(
+    widthTiles * tileSize,
+    heightTiles * tileSize,
+  );
+  const terrainMat = flatStandard(0xffffff, { map: dirtTexture });
+  const terrain = new THREE.Mesh(terrainGeo, terrainMat);
+  terrain.rotation.x = -Math.PI / 2;
+  terrain.receiveShadow = true;
+  scene.add(terrain);
+
+  function applyMood(mood: TerrainPalette): void {
+    const sky = mood === "rustyard" ? RUSTYARD_SKY : HAVEN_SKY;
+    renderer.setClearColor(sky, 1);
+    scene.background = new THREE.Color(sky);
+    scene.fog = new THREE.FogExp2(sky, mood === "rustyard" ? 0.038 : 0.028);
+    dirtTexture.dispose();
+    dirtTexture = createDirtTexture(widthTiles, heightTiles, mood);
+    terrainMat.map = dirtTexture;
+    terrainMat.needsUpdate = true;
+  }
+
   for (let z = 0; z < heightTiles; z += 1) {
     for (let x = 0; x < widthTiles; x += 1) {
-      const tile = new THREE.Mesh(tileGeo, (x + z) % 2 === 0 ? lightMat : darkMat);
+      const tile = new THREE.Mesh(tileGeo, pickMat);
       const world = tileToWorld({ x, z });
-      tile.position.set(world.x, 0, world.z);
+      tile.position.set(world.x, 0.002, world.z);
       tile.userData.tile = { x, z } satisfies TileCoord;
+      tile.visible = false;
       ground.add(tile);
     }
   }
 
-  const ruinGeo = new THREE.BoxGeometry(1.6, 1.4, 1.6);
-  const ruins: Array<[number, number, number]> = [
-    [-6, 0.7, -4],
-    [5, 0.9, -7],
-    [8, 0.5, 3],
-    [-9, 1.1, 6],
-  ];
-  for (const [x, y, z] of ruins) {
-    const block = new THREE.Mesh(ruinGeo, ruinMat);
-    block.position.set(x, y, z);
-    block.scale.y = y / 0.7;
-    scene.add(block);
+  const scenery = new THREE.Group();
+  scene.add(scenery);
+  const sceneryRoots: THREE.Group[] = [];
+
+  function placeProp(root: THREE.Group, tile: TileCoord, yaw = 0): void {
+    const world = tileToWorld(tile);
+    root.position.set(world.x, 0, world.z);
+    root.rotation.y = yaw;
+    scenery.add(root);
+    sceneryRoots.push(root);
+    const havenKind = root.userData.havenKind as string | undefined;
+    if (havenKind && havenKind !== "path" && havenKind !== "alley") {
+      void swapWithHavenGateOverride(root, havenKind);
+    }
   }
 
-  const markerGeo = new THREE.CylinderGeometry(0.38, 0.44, 1.2, 10);
-  const crateGeo = new THREE.BoxGeometry(0.52, 0.28, 0.52);
+  function clearScenery(): void {
+    for (const root of sceneryRoots) {
+      scenery.remove(root);
+      disposeObject3D(root);
+    }
+    sceneryRoots.length = 0;
+  }
+
+  function dressHaven(): void {
+    placeHavenScenery(placeProp);
+  }
+
+  function dressRustyard(): void {
+    const wreckTiles: TileCoord[] = [
+      { x: 3, z: 3 },
+      { x: 28, z: 4 },
+      { x: 4, z: 28 },
+      { x: 27, z: 27 },
+      { x: 12, z: 2 },
+      { x: 24, z: 29 },
+    ];
+    for (const tile of wreckTiles) {
+      placeProp(createWreckProp(), tile, 0.4);
+    }
+    for (const tile of [
+      { x: 2, z: 8 },
+      { x: 29, z: 10 },
+      { x: 6, z: 29 },
+      { x: 26, z: 2 },
+    ] as TileCoord[]) {
+      placeProp(createBarrelProp(), tile);
+    }
+    placeProp(createBarrierProp(), { x: 10, z: 1 }, 0);
+    placeProp(createBarrierProp(), { x: 21, z: 30 }, 0);
+    placeProp(createBarrierProp(), { x: 30, z: 22 }, Math.PI / 2);
+  }
+
+  function applyScenery(mood: TerrainPalette): void {
+    clearScenery();
+    if (mood === "rustyard") {
+      dressRustyard();
+    } else {
+      dressHaven();
+    }
+  }
+
+  applyScenery("haven");
+
   const markerViews: MarkerView[] = [];
-  const markerMeshes: THREE.Mesh[] = [];
 
   function disposeMarkerView(view: MarkerView): void {
-    scene.remove(view.mesh);
+    scene.remove(view.root);
     scene.remove(view.label);
-    view.material.dispose();
+    if (view.hpBar) {
+      scene.remove(view.hpBar);
+      disposeSpriteMaps(view.hpBar);
+    }
+    disposeObject3D(view.root);
     const spriteMat = view.label.material;
     spriteMat.map?.dispose();
     spriteMat.dispose();
+  }
+
+  function refreshHpBar(view: MarkerView): void {
+    if (view.hpBar) {
+      scene.remove(view.hpBar);
+      disposeSpriteMaps(view.hpBar);
+      view.hpBar = null;
+    }
+    if (view.hp === null || view.maxHp === null || !view.markerVisible) {
+      return;
+    }
+    const bar = createHpBarSprite(view.hp, view.maxHp);
+    bar.position.set(view.label.position.x, view.label.position.y - 0.18, view.label.position.z);
+    bar.userData.markerId = view.id;
+    scene.add(bar);
+    view.hpBar = bar;
+  }
+
+  function collectMarkerMaterials(root: THREE.Object3D): THREE.MeshStandardMaterial[] {
+    const materials: THREE.MeshStandardMaterial[] = [];
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) {
+        return;
+      }
+      const mats = Array.isArray(object.material) ? object.material : [object.material];
+      for (const mat of mats) {
+        if (isFlatShadedMaterial(mat) && !materials.includes(mat)) {
+          materials.push(mat);
+        }
+      }
+    });
+    return materials;
+  }
+
+  async function upgradeMarkerModel(view: MarkerView, marker: SceneMarker): Promise<void> {
+    const kind = placeholderKindForMarker(marker);
+    const fallback = kind === "loot" ? "ground_loot" : marker.id;
+    const swapped = await swapWithHavenGateOverride(
+      view.root,
+      kind,
+      marker.id,
+      fallback,
+    );
+    if (!swapped || disposed) {
+      return;
+    }
+    const live = markerViews.find((entry) => entry.id === view.id);
+    if (!live || live.root !== view.root) {
+      return;
+    }
+    live.pickMeshes = tagPickableMeshes(live.root, marker.id);
+    live.materials = collectMarkerMaterials(live.root);
   }
 
   function upsertMarkerView(marker: SceneMarker): void {
@@ -203,43 +533,67 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       if (viewIndex !== -1) {
         markerViews.splice(viewIndex, 1);
       }
-      const meshIndex = markerMeshes.indexOf(existing.mesh);
-      if (meshIndex !== -1) {
-        markerMeshes.splice(meshIndex, 1);
-      }
     }
 
-    const material = new THREE.MeshLambertMaterial({ color: marker.color });
-    const crate = marker.shape === "crate";
-    const mesh = new THREE.Mesh(crate ? crateGeo : markerGeo, material);
+    const placeholder = createMarkerPlaceholder(marker);
     const world = tileToWorld(marker.tile);
+    const crate = marker.shape === "crate" || marker.id.startsWith("loot_");
     const offsetX = crate ? 0.28 : 0;
-    mesh.position.set(world.x + offsetX, crate ? 0.16 : 0.58, world.z);
-    mesh.userData.markerId = marker.id;
-    scene.add(mesh);
+    placeholder.root.position.set(world.x + offsetX, 0, world.z);
+    for (const mesh of placeholder.pickMeshes) {
+      mesh.userData.markerId = marker.id;
+    }
+    scene.add(placeholder.root);
 
     const label = createLabelSprite(marker.label);
-    label.position.set(world.x + offsetX, crate ? 0.55 : 1.35, world.z);
+    label.position.set(world.x + offsetX, placeholder.labelHeight, world.z);
     label.userData.markerId = marker.id;
     scene.add(label);
 
-    markerViews.push({
+    const view: MarkerView = {
       id: marker.id,
       tile: { ...marker.tile },
-      mesh,
+      root: placeholder.root,
+      pickMeshes: placeholder.pickMeshes,
+      materials: placeholder.materials,
       label,
-      material,
-    });
-    markerMeshes.push(mesh);
+      markerVisible: true,
+      hpBar: null,
+      hp: null,
+      maxHp: null,
+    };
+    markerViews.push(view);
+    void upgradeMarkerModel(view, marker);
   }
 
   for (const marker of options.markers ?? []) {
     upsertMarkerView(marker);
   }
 
-  const playerGeo = new THREE.CapsuleGeometry(0.22, 0.55, 4, 8);
-  const playerMesh = new THREE.Mesh(playerGeo, playerMat);
-  scene.add(playerMesh);
+  const playerPlaceholder = createPlayerPlaceholder();
+  const playerRoot = playerPlaceholder.root;
+  playerRoot.traverse((object) => {
+    if (object instanceof THREE.Mesh) {
+      object.castShadow = true;
+      object.receiveShadow = true;
+    }
+  });
+  scene.add(playerRoot);
+  void swapWithHavenGateOverride(playerRoot, "player");
+  let lastEquipmentKey = "";
+  let playerHpBar: THREE.Sprite | null = null;
+  let playerHp = 20;
+  let playerMaxHp = 20;
+
+  function refreshPlayerHpBar(): void {
+    if (playerHpBar) {
+      scene.remove(playerHpBar);
+      disposeSpriteMaps(playerHpBar);
+    }
+    playerHpBar = createHpBarSprite(playerHp, playerMaxHp);
+    playerHpBar.position.set(playerVisual.x, 2.05, playerVisual.z);
+    scene.add(playerHpBar);
+  }
 
   const highlightGeo = new THREE.PlaneGeometry(tileSize * 0.92, tileSize * 0.92);
   highlightGeo.rotateX(-Math.PI / 2);
@@ -258,22 +612,43 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
   destHighlight.position.y = 0.04;
   scene.add(destHighlight);
 
-  const grid = new THREE.GridHelper(
-    Math.max(widthTiles, heightTiles) * tileSize,
-    Math.max(widthTiles, heightTiles),
-    0x6d785c,
-    0x2a3024,
-  );
-  grid.position.y = 0.01;
-  scene.add(grid);
-
+  const startWorld = tileToWorld(startTile);
   const state: CameraState = {
-    targetX: 0,
-    targetZ: 0,
+    targetX: startWorld.x,
+    targetZ: startWorld.z,
     yaw: Math.PI / 4,
     pitch: 0.95,
     distance: 22,
   };
+  let followCamera = true;
+  let followPaused = false;
+  let lastManualCameraAt = 0;
+
+  interface LiveProjectile {
+    root: THREE.Group;
+    from: THREE.Vector3;
+    to: THREE.Vector3;
+    startedAt: number;
+    durationMs: number;
+    onArrive: () => void;
+  }
+
+  interface LiveSplat {
+    sprite: THREE.Sprite;
+    startedAt: number;
+    originY: number;
+  }
+
+  interface LiveFlash {
+    materials: THREE.MeshStandardMaterial[];
+    until: number;
+  }
+
+  const projectiles: LiveProjectile[] = [];
+  const splats: LiveSplat[] = [];
+  const flashes: LiveFlash[] = [];
+  const SPLAT_MS = 900;
+  const FLASH_MS = 180;
 
   const keys = new Set<string>();
   let dragging: "pan" | "orbit" | null = null;
@@ -288,9 +663,14 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
   let playerTile: TileCoord = { ...startTile };
   let playerVisual = tileToWorld(playerTile);
   let destination: TileCoord | null = null;
+  let playerYaw = 0;
 
   function placePlayerMesh(): void {
-    playerMesh.position.set(playerVisual.x, 0.52, playerVisual.z);
+    playerRoot.position.set(playerVisual.x, 0, playerVisual.z);
+    playerRoot.rotation.y = playerYaw;
+    if (playerHpBar) {
+      playerHpBar.position.set(playerVisual.x, 2.05, playerVisual.z);
+    }
   }
 
   function setHighlight(
@@ -308,14 +688,45 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     mesh.visible = true;
   }
 
+  let hoveredMarkerId: string | null = null;
+
   function setMarkerHover(markerId: string | null): void {
+    hoveredMarkerId = markerId;
     for (const view of markerViews) {
       const hovered = view.id === markerId;
-      view.mesh.scale.setScalar(hovered ? 1.18 : 1);
-      view.material.emissive.setHex(hovered ? 0x443311 : 0x000000);
+      view.root.scale.setScalar(hovered ? 1.12 : 1);
+      for (const material of view.materials) {
+        material.emissive.setHex(hovered ? 0x443311 : 0x000000);
+      }
     }
     const hovered = markerViews.find((view) => view.id === markerId);
     setHighlight(markerHighlight, hovered?.tile ?? null, Boolean(hovered));
+  }
+
+  function updateLabelVisibility(): void {
+    camera.updateMatrixWorld();
+    for (const view of markerViews) {
+      if (!view.markerVisible || !view.root.visible) {
+        setLabelShown(view, false);
+        view.label.visible = false;
+        if (view.hpBar) {
+          view.hpBar.visible = false;
+        }
+        continue;
+      }
+      const hovered = view.id === hoveredMarkerId;
+      const worldPos = view.label.position;
+      const focusDist = Math.hypot(
+        worldPos.x - state.targetX,
+        worldPos.z - state.targetZ,
+      );
+      const nearby = focusDist <= Math.max(8, state.distance * 0.55);
+      setLabelShown(view, hovered ? true : nearby ? "dim" : false);
+      if (view.hpBar) {
+        view.hpBar.visible = nearby || hovered;
+        view.hpBar.material.opacity = nearby ? 0.95 : 0.45;
+      }
+    }
   }
 
   function applyCamera(): void {
@@ -336,7 +747,30 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     camera.updateProjectionMatrix();
   }
 
+  function noteManualCamera(): void {
+    if (!followCamera) {
+      return;
+    }
+    followPaused = true;
+    lastManualCameraAt = performance.now();
+  }
+
+  function tickFollowCamera(): void {
+    if (!followCamera) {
+      return;
+    }
+    if (followPaused) {
+      if (performance.now() - lastManualCameraAt < FOLLOW_RESUME_MS) {
+        return;
+      }
+      followPaused = false;
+    }
+    state.targetX = THREE.MathUtils.lerp(state.targetX, playerVisual.x, FOLLOW_LERP);
+    state.targetZ = THREE.MathUtils.lerp(state.targetZ, playerVisual.z, FOLLOW_LERP);
+  }
+
   function panByPixels(dx: number, dy: number): void {
+    noteManualCamera();
     const panScale = state.distance * 0.0018;
     const sin = Math.sin(state.yaw);
     const cos = Math.cos(state.yaw);
@@ -345,6 +779,7 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
   }
 
   function panByWorld(forward: number, right: number): void {
+    noteManualCamera();
     const sin = Math.sin(state.yaw);
     const cos = Math.cos(state.yaw);
     state.targetX += right * cos - forward * sin;
@@ -370,26 +805,43 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     }
     const onTile = markerViews.filter(
       (view) =>
-        view.mesh.visible && view.tile.x === tile.x && view.tile.z === tile.z,
+        view.root.visible && view.tile.x === tile.x && view.tile.z === tile.z,
     );
     return (
       onTile.find((view) => view.id.startsWith("loot_")) ?? onTile[0] ?? null
     );
   }
 
+  function visiblePickables(): THREE.Object3D[] {
+    const objects: THREE.Object3D[] = [];
+    for (const view of markerViews) {
+      if (!view.root.visible) {
+        continue;
+      }
+      for (const mesh of view.pickMeshes) {
+        if (mesh.visible) {
+          objects.push(mesh);
+        }
+      }
+      if (view.markerVisible) {
+        objects.push(view.label);
+      }
+      if (view.hpBar?.visible) {
+        objects.push(view.hpBar);
+      }
+    }
+    return objects;
+  }
+
   function pickMarker(event: PointerEvent): MarkerView | null {
     prepareRay(event);
-    const labelSprites = markerViews
-      .filter((view) => view.label.visible)
-      .map((view) => view.label);
-    const hits = raycaster.intersectObjects(
-      [...markerMeshes.filter((mesh) => mesh.visible), ...labelSprites],
-      false,
-    );
-    const markerId = hits[0]?.object.userData.markerId as string | undefined;
-    const byMesh = markerViews.find((view) => view.id === markerId);
-    if (byMesh) {
-      return byMesh;
+    const hits = raycaster.intersectObjects(visiblePickables(), false);
+    for (const hit of hits) {
+      const markerId = hit.object.userData.markerId as string | undefined;
+      const byMesh = markerViews.find((view) => view.id === markerId);
+      if (byMesh) {
+        return byMesh;
+      }
     }
     return markerOnTile(pickTile(event));
   }
@@ -465,6 +917,7 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     if (dragging === "pan") {
       panByPixels(dx, dy);
     } else {
+      noteManualCamera();
       state.yaw -= dx * 0.005;
       state.pitch = THREE.MathUtils.clamp(
         state.pitch + dy * 0.005,
@@ -545,16 +998,174 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       panByWorld(0, panStep);
     }
     if (keys.has("ArrowLeft")) {
+      noteManualCamera();
       state.yaw += orbitStep;
     }
     if (keys.has("ArrowRight")) {
+      noteManualCamera();
       state.yaw -= orbitStep;
     }
     if (keys.has("ArrowUp")) {
+      noteManualCamera();
       state.pitch = THREE.MathUtils.clamp(state.pitch + orbitStep, MIN_PITCH, MAX_PITCH);
     }
     if (keys.has("ArrowDown")) {
+      noteManualCamera();
       state.pitch = THREE.MathUtils.clamp(state.pitch - orbitStep, MIN_PITCH, MAX_PITCH);
+    }
+  }
+
+  function collectFlashMaterials(root: THREE.Object3D): THREE.MeshStandardMaterial[] {
+    const materials: THREE.MeshStandardMaterial[] = [];
+    root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) {
+        return;
+      }
+      const mats = Array.isArray(object.material) ? object.material : [object.material];
+      for (const mat of mats) {
+        if (isFlatShadedMaterial(mat) && !materials.includes(mat)) {
+          materials.push(mat);
+        }
+      }
+    });
+    return materials;
+  }
+
+  function disposeSprite(sprite: THREE.Sprite): void {
+    scene.remove(sprite);
+    const material = sprite.material;
+    material.map?.dispose();
+    material.dispose();
+  }
+
+  function clearCombatFx(): void {
+    for (const projectile of projectiles) {
+      scene.remove(projectile.root);
+      disposeObject3D(projectile.root);
+    }
+    projectiles.length = 0;
+    for (const splat of splats) {
+      disposeSprite(splat.sprite);
+    }
+    splats.length = 0;
+    for (const flash of flashes) {
+      for (const material of flash.materials) {
+        material.emissive.setHex(0x000000);
+      }
+    }
+    flashes.length = 0;
+  }
+
+  function spawnHitFeedback(
+    tile: TileCoord,
+    hit: boolean,
+    damage: number,
+    flash: "player" | "target",
+    targetMarkerId?: string,
+  ): void {
+    const world = tileToWorld(tile);
+    const sprite = createHitSplatSprite(hit ? String(damage) : "0 / Miss", hit);
+    sprite.position.set(world.x, 2.35, world.z);
+    scene.add(sprite);
+    splats.push({
+      sprite,
+      startedAt: performance.now(),
+      originY: 2.35,
+    });
+
+    const materials =
+      flash === "player"
+        ? collectFlashMaterials(playerRoot)
+        : collectFlashMaterials(
+            markerViews.find((view) => view.id === targetMarkerId)?.root ??
+              new THREE.Group(),
+          );
+    if (hit && materials.length > 0) {
+      for (const material of materials) {
+        material.emissive.setHex(0x665533);
+      }
+      flashes.push({
+        materials,
+        until: performance.now() + FLASH_MS,
+      });
+    }
+  }
+
+  function playCombatFx(fx: CombatFxPlay): void {
+    const playerRig = humanoidRigFrom(playerRoot);
+    if (playerRig && fx.flash === "target") {
+      setHumanoidMotion(playerRig, "attack");
+    }
+    if (fx.targetMarkerId) {
+      const targetRig = humanoidRigFrom(
+        markerViews.find((view) => view.id === fx.targetMarkerId)?.root ?? playerRoot,
+      );
+      if (targetRig && fx.flash === "player") {
+        setHumanoidMotion(targetRig, "attack");
+      }
+    }
+    const showImpact = () => {
+      spawnHitFeedback(fx.to, fx.hit, fx.damage, fx.flash, fx.targetMarkerId);
+    };
+
+    if (!fx.projectile) {
+      showImpact();
+      return;
+    }
+
+    const fromWorld = tileToWorld(fx.from);
+    const toWorld = tileToWorld(fx.to);
+    const from = new THREE.Vector3(fromWorld.x, 1.15, fromWorld.z);
+    const to = new THREE.Vector3(toWorld.x, 1.15, toWorld.z);
+    const distance = from.distanceTo(to);
+    const durationMs = THREE.MathUtils.clamp(250 + distance * 18, 250, 400);
+    const root = createProjectileMesh(fx.projectile);
+    root.position.copy(from);
+    root.lookAt(to);
+    scene.add(root);
+    projectiles.push({
+      root,
+      from,
+      to,
+      startedAt: performance.now(),
+      durationMs,
+      onArrive: showImpact,
+    });
+  }
+
+  function tickCombatFx(now: number): void {
+    for (let i = projectiles.length - 1; i >= 0; i -= 1) {
+      const projectile = projectiles[i]!;
+      const t = Math.min(1, (now - projectile.startedAt) / projectile.durationMs);
+      projectile.root.position.lerpVectors(projectile.from, projectile.to, t);
+      projectile.root.lookAt(projectile.to);
+      if (t >= 1) {
+        scene.remove(projectile.root);
+        disposeObject3D(projectile.root);
+        projectiles.splice(i, 1);
+        projectile.onArrive();
+      }
+    }
+
+    for (let i = splats.length - 1; i >= 0; i -= 1) {
+      const splat = splats[i]!;
+      const t = Math.min(1, (now - splat.startedAt) / SPLAT_MS);
+      splat.sprite.position.y = splat.originY + t * 0.45;
+      splat.sprite.material.opacity = 1 - t;
+      if (t >= 1) {
+        disposeSprite(splat.sprite);
+        splats.splice(i, 1);
+      }
+    }
+
+    for (let i = flashes.length - 1; i >= 0; i -= 1) {
+      const flash = flashes[i]!;
+      if (now >= flash.until) {
+        for (const material of flash.materials) {
+          material.emissive.setHex(0x000000);
+        }
+        flashes.splice(i, 1);
+      }
     }
   }
 
@@ -569,7 +1180,27 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       z: THREE.MathUtils.lerp(playerVisual.z, target.z, 0.28),
     };
     placePlayerMesh();
+    tickFollowCamera();
+    const now = performance.now();
+    tickCombatFx(now);
+    const playerRig = humanoidRigFrom(playerRoot);
+    const playerProceduralVisible = playerRoot.children.some((child) => child.visible);
+    if (playerRig && playerProceduralVisible) {
+      const moving =
+        Math.hypot(target.x - playerVisual.x, target.z - playerVisual.z) > 0.04;
+      if (playerRig.motion !== "attack") {
+        setHumanoidMotion(playerRig, moving ? "walk" : "idle", now);
+      }
+      tickHumanoid(playerRig, now);
+    }
+    for (const view of markerViews) {
+      const rig = humanoidRigFrom(view.root);
+      if (rig && view.root.children.some((child) => child.visible)) {
+        tickHumanoid(rig, now);
+      }
+    }
     applyCamera();
+    updateLabelVisibility();
     renderer.render(scene, camera);
     frame = window.requestAnimationFrame(renderLoop);
   }
@@ -586,6 +1217,7 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
   window.addEventListener("resize", resize);
 
   placePlayerMesh();
+  refreshPlayerHpBar();
   resize();
   applyCamera();
   renderLoop();
@@ -594,10 +1226,20 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     resize,
     getCameraState: () => ({ ...state }),
     setPlayerTile: (tile: TileCoord) => {
+      const yaw = faceYaw(playerTile, tile);
+      if (yaw !== null) {
+        playerYaw = yaw;
+      }
       playerTile = { ...tile };
     },
     setDestination: (tile: TileCoord | null) => {
       destination = tile ? { ...tile } : null;
+      if (destination) {
+        const yaw = faceYaw(playerTile, destination);
+        if (yaw !== null) {
+          playerYaw = yaw;
+        }
+      }
       setHighlight(destHighlight, destination, destination !== null);
     },
     setMarkerVisible: (markerId: string, visible: boolean) => {
@@ -605,8 +1247,10 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       if (!view) {
         return;
       }
-      view.mesh.visible = visible;
-      view.label.visible = visible;
+      view.markerVisible = visible;
+      view.root.visible = visible;
+      setLabelShown(view, visible);
+      refreshHpBar(view);
     },
     upsertMarker: (marker: SceneMarker) => {
       upsertMarkerView(marker);
@@ -621,13 +1265,77 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       if (viewIndex !== -1) {
         markerViews.splice(viewIndex, 1);
       }
-      const meshIndex = markerMeshes.indexOf(view.mesh);
-      if (meshIndex !== -1) {
-        markerMeshes.splice(meshIndex, 1);
+    },
+    loadZone: ({ markers, mood, startTile }) => {
+      for (const view of [...markerViews]) {
+        disposeMarkerView(view);
       }
+      markerViews.length = 0;
+      clearCombatFx();
+      applyMood(mood);
+      applyScenery(mood);
+      for (const marker of markers) {
+        upsertMarkerView(marker);
+      }
+      playerTile = { ...startTile };
+      playerVisual = tileToWorld(playerTile);
+      destination = null;
+      hoverHighlight.visible = false;
+      markerHighlight.visible = false;
+      destHighlight.visible = false;
+      state.targetX = playerVisual.x;
+      state.targetZ = playerVisual.z;
+      followPaused = false;
+      applyCamera();
+      placePlayerMesh();
+    },
+    setFollowCamera: (enabled: boolean) => {
+      followCamera = enabled;
+      followPaused = false;
+      if (enabled) {
+        state.targetX = playerVisual.x;
+        state.targetZ = playerVisual.z;
+        applyCamera();
+      }
+    },
+    getFollowCamera: () => followCamera,
+    playCombatFx,
+    setMarkerHp: (markerId: string, hp: number | null, maxHp = 1) => {
+      const view = markerViews.find((entry) => entry.id === markerId);
+      if (!view) {
+        return;
+      }
+      view.hp = hp;
+      view.maxHp = hp === null ? null : maxHp;
+      refreshHpBar(view);
+    },
+    setPlayerHp: (hp: number, maxHp: number) => {
+      playerHp = hp;
+      playerMaxHp = maxHp;
+      refreshPlayerHpBar();
+    },
+    setPlayerEquipment: (
+      equipment: EquipmentMap,
+      catalog: ItemCatalog,
+      ownedItemIds?: ReadonlySet<string>,
+    ) => {
+      const key = JSON.stringify({
+        equipment,
+        beltOwned: ownedItemIds ? ownedItemIds.has("belt_pack") : true,
+      });
+      if (key === lastEquipmentKey) {
+        return;
+      }
+      lastEquipmentKey = key;
+      const rig = humanoidRigFrom(playerRoot);
+      if (!rig) {
+        return;
+      }
+      applyHumanoidEquipment(rig, equipment, catalog, ownedItemIds);
     },
     dispose: () => {
       disposed = true;
+      clearCombatFx();
       window.cancelAnimationFrame(frame);
       canvas.removeEventListener("pointerdown", onPointerDown);
       canvas.removeEventListener("pointermove", onPointerMove);
@@ -640,23 +1348,30 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       window.removeEventListener("keyup", onKeyUp);
       window.removeEventListener("resize", resize);
       tileGeo.dispose();
-      ruinGeo.dispose();
-      markerGeo.dispose();
-      crateGeo.dispose();
-      playerGeo.dispose();
+      pickMat.dispose();
+      terrainGeo.dispose();
+      terrainMat.dispose();
+      dirtTexture.dispose();
       highlightGeo.dispose();
-      lightMat.dispose();
-      darkMat.dispose();
-      ruinMat.dispose();
-      playerMat.dispose();
       hoverMat.dispose();
       destMat.dispose();
       markerHoverMat.dispose();
+      disposeObject3D(playerRoot);
+      for (const root of sceneryRoots) {
+        disposeObject3D(root);
+      }
+      if (playerHpBar) {
+        scene.remove(playerHpBar);
+        disposeSpriteMaps(playerHpBar);
+      }
       for (const view of markerViews) {
-        view.material.dispose();
+        disposeObject3D(view.root);
         const spriteMat = view.label.material;
         spriteMat.map?.dispose();
         spriteMat.dispose();
+        if (view.hpBar) {
+          disposeSpriteMaps(view.hpBar);
+        }
       }
       renderer.dispose();
     },

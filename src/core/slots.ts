@@ -11,11 +11,13 @@ import {
 export const BASE_INVENTORY_CAPACITY = 28;
 export const BACK_PACK_BONUS = 10;
 export const BELT_PACK_BONUS = 4;
+export const FILTER_CHARGE_MAX = 40;
 
 export const SILENT_WEAPON_CLASSES = [
   "bow",
   "crossbow",
   "javelin",
+  "thrown",
   "melee",
 ] as const;
 
@@ -112,6 +114,16 @@ export function shouldConsumeNeckFilter(query: RadiationFilterQuery): boolean {
     hasHeadMask(query.equipment, query.catalog) &&
     hasNeckFilter(query.equipment, query.catalog)
   );
+}
+
+export function isRadiationProtected(
+  query: RadiationFilterQuery & { filterCharges: number },
+): boolean {
+  return shouldConsumeNeckFilter(query) && query.filterCharges > 0;
+}
+
+export function consumeFilterCharge(charges: number): number {
+  return Math.max(0, charges - 1);
 }
 
 export function ownsItem(
@@ -405,7 +417,7 @@ export function resolveCombatLoadout(
     main.specialId ??
     (main.weaponClass === "bow" || main.weaponClass === "crossbow"
       ? "precise_shot"
-      : main.weaponClass === "javelin"
+      : main.weaponClass === "javelin" || main.weaponClass === "thrown"
         ? "shield_pierce"
         : "rapid_slash");
 

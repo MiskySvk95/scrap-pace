@@ -22,7 +22,7 @@ export const HAVEN_GATE_RESPAWN_TILE = {
 export interface WorldMarkerDefinition {
   id: string;
   label: string;
-  kind: "stash" | "npc" | "target" | "gravestone" | "ground_loot";
+  kind: "stash" | "npc" | "target" | "gravestone" | "ground_loot" | "gate";
   tile: { x: number; z: number };
   color: number;
   npcId?: string;
@@ -93,6 +93,13 @@ export const HAVEN_GATE_MARKERS: readonly WorldMarkerDefinition[] = [
     color: 0x4f7ea8,
     targetId: "stray_scavenger",
   },
+  {
+    id: "marker_gate_rustyard",
+    label: "Gate to Rustyard",
+    kind: "gate",
+    tile: { x: 30, z: 16 },
+    color: 0xc4a15a,
+  },
 ];
 
 export const HAVEN_GATE_TARGETS = [
@@ -130,7 +137,11 @@ export const HAVEN_GATE_TARGETS = [
 
 export const STARTER_STASH_STACKS = [
   { itemId: "hunting_bow", quantity: 1 },
+  { itemId: "makeshift_crossbow", quantity: 1 },
   { itemId: "BACK_QUIVER", quantity: 1 },
+  { itemId: "scrap_arrow", quantity: 20 },
+  { itemId: "scrap_bolt", quantity: 15 },
+  { itemId: "scrap_spike", quantity: 6 },
   { itemId: "scrap_filter", quantity: 3 },
   { itemId: "scrap_metal", quantity: 6 },
   { itemId: "canned_stew", quantity: 2 },
@@ -209,6 +220,36 @@ export const STARTER_ITEMS: readonly ItemDefinition[] = [
     attackRange: 4,
     specialId: "shield_pierce",
     value: 8,
+  },
+  {
+    id: "scrap_spike",
+    name: "Scrap Spike",
+    category: "weapons",
+    stackable: true,
+    slot: "MAIN_HAND",
+    weaponClass: "thrown",
+    attackSpeedTicks: 3,
+    accuracy: 10,
+    damage: 5,
+    attackRange: 4,
+    specialId: "shield_pierce",
+    value: 7,
+  },
+  {
+    id: "scrap_arrow",
+    name: "Scrap Arrow",
+    category: "weapons",
+    stackable: true,
+    ammoType: "arrow",
+    value: 2,
+  },
+  {
+    id: "scrap_bolt",
+    name: "Scrap Bolt",
+    category: "weapons",
+    stackable: true,
+    ammoType: "bolt",
+    value: 3,
   },
   {
     id: "scrap_shield",
@@ -331,6 +372,20 @@ export const STARTER_ITEMS: readonly ItemDefinition[] = [
     stackable: true,
     value: 10,
   },
+  {
+    id: "rust_plate",
+    name: "Rust Plate",
+    category: "materials",
+    stackable: true,
+    value: 8,
+  },
+  {
+    id: "rivet_cluster",
+    name: "Rivet Cluster",
+    category: "materials",
+    stackable: true,
+    value: 9,
+  },
 ];
 
 export const ITEM_CATALOG: ItemCatalog = Object.fromEntries(
@@ -402,6 +457,16 @@ export const KILL_LOOT_TABLE: Readonly<
     { itemId: "scav_tag", quantity: 1 },
     { itemId: "cloth_scrap", quantity: 2 },
   ],
+  rust_stalker: [
+    { itemId: "scrap_metal", quantity: 5 },
+    { itemId: "rust_plate", quantity: 1 },
+  ],
+  rivet_thrower: [
+    { itemId: "scrap_metal", quantity: 4 },
+    { itemId: "rivet_cluster", quantity: 1 },
+    { itemId: "scrap_bolt", quantity: 3 },
+    { itemId: "cloth_scrap", quantity: 2 },
+  ],
 };
 
 export const STARTER_EQUIPMENT_IDS = {
@@ -415,6 +480,7 @@ export const STARTER_INVENTORY_STACKS = [
   { itemId: "scrap_knife", quantity: 1 },
   { itemId: "scrap_shield", quantity: 1 },
   { itemId: "wooden_javelin", quantity: 5 },
+  { itemId: "scrap_arrow", quantity: 10 },
   { itemId: "BACK_PACK_10", quantity: 1 },
   { itemId: "belt_pack", quantity: 1 },
   { itemId: "scrap_filter", quantity: 2 },

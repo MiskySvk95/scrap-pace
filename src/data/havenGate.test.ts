@@ -29,6 +29,7 @@ describe("Haven Gate starter data", () => {
       "Scrap Dummy",
       "Scav Hound",
       "Stray Scavenger",
+      "Gate to Rustyard",
     ]);
     expect(
       HAVEN_GATE_MARKERS.filter((marker) => marker.kind === "target").map(
@@ -48,6 +49,9 @@ describe("Haven Gate starter data", () => {
         "hunting_bow",
         "makeshift_crossbow",
         "wooden_javelin",
+        "scrap_spike",
+        "scrap_arrow",
+        "scrap_bolt",
         "scrap_knife",
         "scrap_shield",
         "BACK_QUIVER",

@@ -153,4 +153,59 @@ describe("world tick rewards and death", () => {
     expect(death.gravestone?.tile).toEqual({ x: 19, z: 19 });
     expect(death.lastKept).toHaveLength(3);
   });
+
+  it("drains filter charges in radiation and burns when unprotected", () => {
+    const equipment = emptyEquipment();
+    equipment.HEAD = "patched_gas_mask";
+    equipment.NECK = "scrap_filter";
+    const inventory = createEmptyInventory();
+    const combat = createCombatState([]);
+    const radiation = { filterCharges: 2 };
+
+    tickWorld({
+      combat,
+      combatTick: {
+        equipment,
+        catalog: ITEM_CATALOG,
+        zoneRadiation: 2,
+      },
+      contracting: createContractingState(),
+      death: createDeathState(),
+      inventory,
+      equipment,
+      catalog: ITEM_CATALOG,
+      ownedItemIds: new Set(["patched_gas_mask", "scrap_filter"]),
+      playerTile: { x: 4, z: 16 },
+      lootTable: KILL_LOOT_TABLE,
+      lootTiles: {},
+      groundLoot: createGroundLootState(),
+      radiation,
+      zoneId: "rustyard",
+    });
+    expect(combat.playerHp).toBe(20);
+    expect(radiation.filterCharges).toBe(1);
+
+    equipment.NECK = null;
+    tickWorld({
+      combat,
+      combatTick: {
+        equipment,
+        catalog: ITEM_CATALOG,
+        zoneRadiation: 2,
+      },
+      contracting: createContractingState(),
+      death: createDeathState(),
+      inventory,
+      equipment,
+      catalog: ITEM_CATALOG,
+      ownedItemIds: new Set(["patched_gas_mask"]),
+      playerTile: { x: 4, z: 16 },
+      lootTable: KILL_LOOT_TABLE,
+      lootTiles: {},
+      groundLoot: createGroundLootState(),
+      radiation,
+      zoneId: "rustyard",
+    });
+    expect(combat.playerHp).toBe(18);
+  });
 });

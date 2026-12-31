@@ -7,9 +7,10 @@ import {
   type CombatState,
   type TacticalFocus,
 } from "../core/combat.ts";
+import { getAmmoStatus } from "../core/ammo.ts";
 import { resolveCombatLoadout } from "../core/slots.ts";
+import type { Inventory } from "../core/stash.ts";
 import type { EquipmentMap, ItemCatalog } from "../core/types.ts";
-import { levelForXp } from "../core/xp.ts";
 
 const FOCUSES: TacticalFocus[] = [
   "off",
@@ -28,60 +29,62 @@ export function createCombatHud(
   getEquipment: () => EquipmentMap,
   catalog: ItemCatalog,
   getMeta?: () => { contract: string; gravestone: string | null },
+  getInventory?: () => Inventory,
+  onChange?: () => void,
 ): CombatHudHandle {
   root.innerHTML = `
-    <header>
-      <h2>Combat</h2>
-      <p id="combat-loadout"></p>
-      <p id="combat-contract"></p>
-    </header>
-    <dl id="combat-stats"></dl>
+    <h2>Combat</h2>
+    <p id="combat-loadout"></p>
+    <p id="combat-target"></p>
+    <p id="combat-contract"></p>
     <div class="special-wrap">
       <div class="special-bar"><span id="special-fill"></span></div>
       <button type="button" id="special-toggle">Special</button>
     </div>
     <div class="focus-row" id="focus-row"></div>
-    <ol id="combat-log"></ol>
   `;
 
   const loadoutEl = root.querySelector<HTMLElement>("#combat-loadout");
+  const targetEl = root.querySelector<HTMLElement>("#combat-target");
   const contractEl = root.querySelector<HTMLElement>("#combat-contract");
-  const statsEl = root.querySelector<HTMLElement>("#combat-stats");
   const fillEl = root.querySelector<HTMLElement>("#special-fill");
   const specialBtn = root.querySelector<HTMLButtonElement>("#special-toggle");
   const focusRow = root.querySelector<HTMLElement>("#focus-row");
-  const logEl = root.querySelector<HTMLOListElement>("#combat-log");
 
-  if (!loadoutEl || !contractEl || !statsEl || !fillEl || !specialBtn || !focusRow || !logEl) {
+  if (!loadoutEl || !targetEl || !contractEl || !fillEl || !specialBtn || !focusRow) {
     throw new Error("Combat HUD markup failed to mount");
   }
 
   const loadoutNode = loadoutEl;
+  const targetNode = targetEl;
   const contractNode = contractEl;
-  const statsNode = statsEl;
   const fillNode = fillEl;
   const specialButton = specialBtn;
   const focusNode = focusRow;
-  const logNode = logEl;
 
   function render(): void {
     const state = getState();
-    const loadout = resolveCombatLoadout(getEquipment(), catalog);
+    const equipment = getEquipment();
+    const loadout = resolveCombatLoadout(equipment, catalog);
     const target = state.targetId ? state.targets[state.targetId] : null;
+    const ammo = getInventory
+      ? getAmmoStatus({
+          equipment,
+          catalog,
+          inventory: getInventory(),
+        })
+      : null;
+    const ammoText = ammo?.needed ? ` · ${ammo.label} ${ammo.count}` : "";
     loadoutNode.textContent = loadout.ok
-      ? `${loadout.main?.name ?? "Unarmed"} · ${loadout.attackSpeedTicks}t · ${specialLabel(loadout.specialId)}`
+      ? `${loadout.main?.name ?? "Unarmed"} · ${loadout.attackSpeedTicks}t · ${specialLabel(loadout.specialId)}${ammoText}`
       : loadout.reason ?? "Invalid loadout";
+    targetNode.textContent = target
+      ? `${target.name} ${target.hp}/${target.maxHp}`
+      : "No target";
     const meta = getMeta?.();
     contractNode.textContent = meta
       ? [meta.contract, meta.gravestone].filter(Boolean).join(" · ")
       : "";
-    statsNode.innerHTML = `
-      <dt>HP</dt><dd>${state.playerHp} / ${state.playerMaxHp}</dd>
-      <dt>Level</dt><dd>${levelForXp(state.playerXp)}</dd>
-      <dt>Target</dt><dd>${target ? `${target.name} ${target.hp}/${target.maxHp}` : "None"}</dd>
-      <dt>Special</dt><dd>${state.specialBar} / ${SPECIAL_BAR_MAX}</dd>
-      <dt>Focus</dt><dd>${focusLabel(state.pendingFocus ?? state.focus)}${state.pendingFocus ? " (next tick)" : ""}</dd>
-    `;
     fillNode.style.width = `${(state.specialBar / SPECIAL_BAR_MAX) * 100}%`;
     specialButton.textContent = state.specialArmed
       ? `Cancel ${specialLabel(loadout.specialId)}`
@@ -98,15 +101,9 @@ export function createCombatHud(
       button.addEventListener("click", () => {
         requestTacticalFocus(state, focus);
         render();
+        onChange?.();
       });
       focusNode.append(button);
-    }
-
-    logNode.innerHTML = "";
-    for (const line of state.log) {
-      const item = document.createElement("li");
-      item.textContent = line;
-      logNode.append(item);
     }
   }
 
@@ -116,6 +113,7 @@ export function createCombatHud(
       getState().log = [...getState().log.slice(-7), result.reason];
     }
     render();
+    onChange?.();
   });
 
   render();

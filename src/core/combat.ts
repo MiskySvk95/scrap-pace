@@ -1,9 +1,12 @@
-import { resolveCombatLoadout, shouldConsumeNeckFilter } from "./slots.ts";
+import { consumeAttackAmmo, outOfAmmoMessage } from "./ammo.ts";
+import { resolveCombatLoadout } from "./slots.ts";
+import type { Inventory } from "./stash.ts";
 import type {
   AttackStyle,
   EquipmentMap,
   ItemCatalog,
   SpecialAttackId,
+  WeaponClass,
 } from "./types.ts";
 import { levelForXp } from "./xp.ts";
 
@@ -49,13 +52,24 @@ export interface CombatState {
   targets: Record<string, CombatTarget>;
   log: string[];
   recentKills: string[];
+  recentFx: CombatFxEvent[];
   playerDown: boolean;
+}
+
+export interface CombatFxEvent {
+  source: "player" | "enemy";
+  targetId: string;
+  weaponClass?: WeaponClass | "unarmed";
+  attackStyle?: AttackStyle;
+  hit: boolean;
+  damage: number;
 }
 
 export interface CombatTickContext {
   equipment: EquipmentMap;
   catalog: ItemCatalog;
   zoneRadiation: number;
+  inventory?: Inventory;
   inRange?: boolean;
   rng?: CombatRng;
 }
@@ -127,8 +141,13 @@ export function createCombatState(
     targets: Object.fromEntries(targets.map((target) => [target.id, { ...target }])),
     log: ["Combat ready."],
     recentKills: [],
+    recentFx: [],
     playerDown: false,
   };
+}
+
+function pushFx(state: CombatState, event: CombatFxEvent): void {
+  state.recentFx = [...state.recentFx, event];
 }
 
 export function engageTarget(state: CombatState, targetId: string): boolean {
@@ -254,6 +273,27 @@ function playerAttack(
     return;
   }
 
+  let ammoRemaining: number | null = null;
+  if (context.inventory) {
+    const ammo = consumeAttackAmmo({
+      equipment: context.equipment,
+      catalog: context.catalog,
+      inventory: context.inventory,
+    });
+    if (!ammo.ok) {
+      pushLog(state, ammo.reason ?? "Out of ammo.");
+      state.targetId = null;
+      state.specialArmed = false;
+      return;
+    }
+    if (ammo.consumed) {
+      ammoRemaining = ammo.remaining;
+    }
+    if (ammo.warning) {
+      pushLog(state, ammo.warning);
+    }
+  }
+
   const useSpecial = state.specialArmed && state.specialBar >= SPECIAL_COST;
   if (state.specialArmed && !useSpecial) {
     state.specialArmed = false;
@@ -278,6 +318,13 @@ function playerAttack(
     }
     if (roll(rng) > hitChance(loadout.accuracy, defence, accuracyBonus)) {
       pushLog(state, `Missed ${target.name}.`);
+      pushFx(state, {
+        source: "player",
+        targetId: target.id,
+        weaponClass: loadout.weaponClass,
+        hit: false,
+        damage: 0,
+      });
       continue;
     }
     const base = 1 + Math.floor(roll(rng) * Math.max(1, loadout.damage));
@@ -288,6 +335,13 @@ function playerAttack(
       damage,
       useSpecial ? specialLabel(loadout.specialId) : loadout.main?.name ?? "Unarmed",
     );
+    pushFx(state, {
+      source: "player",
+      targetId: target.id,
+      weaponClass: loadout.weaponClass,
+      hit: true,
+      damage,
+    });
   }
 
   if (useSpecial) {
@@ -300,6 +354,20 @@ function playerAttack(
   }
 
   state.playerCooldown = loadout.attackSpeedTicks;
+
+  if (ammoRemaining !== null && ammoRemaining <= 0) {
+    const weapon = loadout.main;
+    if (
+      weapon &&
+      (weapon.weaponClass === "javelin" || weapon.weaponClass === "thrown") &&
+      context.equipment.MAIN_HAND === weapon.id
+    ) {
+      context.equipment.MAIN_HAND = null;
+    }
+    pushLog(state, outOfAmmoMessage(weapon));
+    state.targetId = null;
+    state.specialArmed = false;
+  }
 }
 
 function tickRespawns(state: CombatState): void {
@@ -326,6 +394,13 @@ function targetAttack(
   }
   if (roll(rng) > hitChance(target.attack + 6, 8, 0)) {
     pushLog(state, `${target.name} missed.`);
+    pushFx(state, {
+      source: "enemy",
+      targetId: target.id,
+      attackStyle: target.attackStyle,
+      hit: false,
+      damage: 0,
+    });
     return;
   }
   const raw = 1 + Math.floor(roll(rng) * Math.max(1, target.attack));
@@ -335,6 +410,13 @@ function targetAttack(
     state,
     `${target.name} hit you for ${damage}${damage < raw ? " (guarded)" : ""}.`,
   );
+  pushFx(state, {
+    source: "enemy",
+    targetId: target.id,
+    attackStyle: target.attackStyle,
+    hit: true,
+    damage,
+  });
 }
 
 export function tickCombat(
@@ -342,6 +424,7 @@ export function tickCombat(
   context: CombatTickContext,
 ): CombatState {
   const rng = context.rng ?? Math.random;
+  state.recentFx = [];
 
   if (state.pendingFocus !== null) {
     state.focus = state.pendingFocus;
@@ -371,20 +454,6 @@ export function tickCombat(
 
   tickRespawns(state);
 
-  if (context.zoneRadiation > 0 && state.playerHp > 0) {
-    const filtered = shouldConsumeNeckFilter({
-      equipment: context.equipment,
-      catalog: context.catalog,
-      zoneRadiation: context.zoneRadiation,
-    });
-    const raw = filtered ? 0 : 1;
-    const damage = mitigateIncoming(raw, "radiation", state.focus);
-    if (damage > 0) {
-      state.playerHp = Math.max(0, state.playerHp - damage);
-      pushLog(state, `Radiation burns for ${damage}.`);
-    }
-  }
-
   markPlayerDown(state);
 
   if (target && target.hp > 0 && state.playerHp > 0 && context.inRange !== false) {
@@ -409,6 +478,12 @@ export function consumeRecentKills(state: CombatState): string[] {
   const kills = [...state.recentKills];
   state.recentKills = [];
   return kills;
+}
+
+export function consumeRecentFx(state: CombatState): CombatFxEvent[] {
+  const events = [...state.recentFx];
+  state.recentFx = [];
+  return events;
 }
 
 export function forcePlayerDown(state: CombatState): void {

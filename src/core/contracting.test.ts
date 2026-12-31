@@ -28,9 +28,15 @@ describe("contracting", () => {
     expect(assignContract(state).ok).toBe(false);
   });
 
+  it("can assign Rustyard targets from the expanded pool", () => {
+    const state = createContractingState();
+    assignContract(state, sequence([0.51, 0]));
+    expect(state.active?.targetId).toBe("rust_stalker");
+  });
+
   it("tracks kills, awards contracting XP, and pays points on completion", () => {
     const state = createContractingState();
-    assignContract(state, sequence([0.9, 0]));
+    assignContract(state, sequence([0.26, 0]));
     expect(state.active?.targetId).toBe("stray_scavenger");
     expect(state.active?.required).toBe(5);
 

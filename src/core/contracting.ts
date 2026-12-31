@@ -6,7 +6,12 @@ export const CONTRACT_KILL_XP = 8;
 export const CONTRACT_COMPLETE_XP_BASE = 40;
 export const CONTRACT_COMPLETE_POINTS_BASE = 3;
 
-export const CONTRACT_TARGETS = ["scav_hound", "stray_scavenger"] as const;
+export const CONTRACT_TARGETS = [
+  "scav_hound",
+  "stray_scavenger",
+  "rust_stalker",
+  "rivet_thrower",
+] as const;
 export type ContractTargetId = (typeof CONTRACT_TARGETS)[number];
 
 export type ContractRng = () => number;
@@ -39,6 +44,8 @@ export interface ContractKillResult {
 const TARGET_NAMES: Record<ContractTargetId, string> = {
   scav_hound: "Scav Hound",
   stray_scavenger: "Stray Scavenger",
+  rust_stalker: "Rust Stalker",
+  rivet_thrower: "Rivet Thrower",
 };
 
 function pushLog(state: ContractingState, message: string): void {

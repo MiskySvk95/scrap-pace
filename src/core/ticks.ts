@@ -1,4 +1,10 @@
-import { consumeRecentKills, tickCombat, type CombatState, type CombatTickContext } from "./combat.ts";
+import {
+  consumeRecentKills,
+  mitigateIncoming,
+  tickCombat,
+  type CombatState,
+  type CombatTickContext,
+} from "./combat.ts";
 import { recordContractKill, type ContractingState } from "./contracting.ts";
 import { applyDeath, tickGravestone, type DeathState } from "./death.ts";
 import {
@@ -7,8 +13,22 @@ import {
   type GroundLootState,
 } from "./groundLoot.ts";
 import type { TileCoord } from "./movement.ts";
-import type { Inventory } from "./stash.ts";
+import {
+  FILTER_CHARGE_MAX,
+  consumeFilterCharge,
+  hasNeckFilter,
+  isRadiationProtected,
+} from "./slots.ts";
+import {
+  countInInventory,
+  removeFromInventory,
+  type Inventory,
+} from "./stash.ts";
 import type { EquipmentMap, ItemCatalog, ItemStack } from "./types.ts";
+
+export interface RadiationState {
+  filterCharges: number;
+}
 
 export const TICK_MS = 600;
 
@@ -192,6 +212,8 @@ export interface WorldTickContext {
   lootTable: Readonly<Record<string, readonly ItemStack[]>>;
   lootTiles: Readonly<Record<string, TileCoord>>;
   groundLoot: GroundLootState;
+  radiation?: RadiationState;
+  zoneId?: string;
 }
 
 export interface WorldTickResult {
@@ -202,6 +224,7 @@ export interface WorldTickResult {
   groundLootExpired: string[];
   died: boolean;
   gravestoneExpired: boolean;
+  filterCharges: number;
   log: string[];
 }
 
@@ -209,10 +232,81 @@ function itemLabel(catalog: ItemCatalog, itemId: string): string {
   return catalog[itemId]?.name ?? itemId;
 }
 
-/** Combat, kill loot/contracts, death, then gravestone countdown. */
+function refillFilterCharges(
+  context: WorldTickContext,
+  radiation: RadiationState,
+): boolean {
+  if (countInInventory(context.inventory, "scrap_filter") <= 0) {
+    return false;
+  }
+  const removed = removeFromInventory(context.inventory, "scrap_filter", 1);
+  if (!removed.ok) {
+    return false;
+  }
+  radiation.filterCharges = FILTER_CHARGE_MAX;
+  context.equipment.NECK = "scrap_filter";
+  return true;
+}
+
+function tickRadiation(context: WorldTickContext, log: string[]): void {
+  const radiation = context.radiation;
+  const zoneRadiation = context.combatTick.zoneRadiation;
+  if (!radiation || zoneRadiation <= 0 || context.combat.playerHp <= 0) {
+    return;
+  }
+
+  if (
+    hasNeckFilter(context.equipment, context.catalog) &&
+    radiation.filterCharges <= 0
+  ) {
+    refillFilterCharges(context, radiation);
+  }
+
+  const protectedNow = isRadiationProtected({
+    equipment: context.equipment,
+    catalog: context.catalog,
+    zoneRadiation,
+    filterCharges: radiation.filterCharges,
+  });
+
+  if (protectedNow) {
+    radiation.filterCharges = consumeFilterCharge(radiation.filterCharges);
+    if (radiation.filterCharges === 0) {
+      if (refillFilterCharges(context, radiation)) {
+        log.push("Scrap Filter spent. A fresh filter is seated.");
+      } else {
+        context.equipment.NECK = null;
+        log.push("Scrap Filter spent. Radiation protection failed.");
+      }
+    }
+    return;
+  }
+
+  const damage = mitigateIncoming(
+    Math.max(1, zoneRadiation),
+    "radiation",
+    context.combat.focus,
+  );
+  if (damage > 0) {
+    context.combat.playerHp = Math.max(0, context.combat.playerHp - damage);
+    log.push(`Radiation burns for ${damage}.`);
+    if (context.combat.playerHp <= 0 && !context.combat.playerDown) {
+      context.combat.playerDown = true;
+      context.combat.targetId = null;
+      context.combat.specialArmed = false;
+      log.push("You collapse.");
+    }
+  }
+}
+
+/** Combat, radiation, kill loot/contracts, death, then gravestone countdown. */
 export function tickWorld(context: WorldTickContext): WorldTickResult {
   const log: string[] = [];
-  tickCombat(context.combat, context.combatTick);
+  tickCombat(context.combat, {
+    ...context.combatTick,
+    inventory: context.combatTick.inventory ?? context.inventory,
+  });
+  tickRadiation(context, log);
 
   const kills = consumeRecentKills(context.combat);
   const lootAdded: ItemStack[] = [];
@@ -250,6 +344,7 @@ export function tickWorld(context: WorldTickContext): WorldTickResult {
       inventory: context.inventory,
       catalog: context.catalog,
       tile: context.playerTile,
+      zoneId: context.zoneId,
     });
     died = true;
     log.push("Respawned at Haven Gate.");
@@ -274,6 +369,7 @@ export function tickWorld(context: WorldTickContext): WorldTickResult {
     groundLootExpired,
     died,
     gravestoneExpired,
+    filterCharges: context.radiation?.filterCharges ?? 0,
     log,
   };
 }

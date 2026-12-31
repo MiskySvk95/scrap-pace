@@ -1,11 +1,23 @@
 :root {
   color-scheme: dark;
-  --bg: #12140f;
-  --panel: rgba(18, 20, 16, 0.88);
-  --line: #3d4634;
-  --text: #e6ead8;
-  --muted: #9aa38a;
-  --accent: #c4a15a;
+  --bg: #0b0c0b;
+  --iron: #1a1c1a;
+  --iron-dark: #101210;
+  --slate: #222622;
+  --panel: rgba(16, 18, 16, 0.94);
+  --panel-strong: rgba(12, 13, 12, 0.97);
+  --line: #5c5346;
+  --rivet: #8a7a62;
+  --text: #e8dcc4;
+  --muted: #9a917c;
+  --accent: #ff9900;
+  --rad: #39ff14;
+  --hp: #d44538;
+  --spec: #ff9900;
+  --focus: #6f93a8;
+  --dock-width: 300px;
+  --rail-width: 42px;
+  --radar-stack: 248px;
   font-family: "Segoe UI", "Trebuchet MS", sans-serif;
 }
 
@@ -34,175 +46,316 @@ body,
   height: 100%;
 }
 
-#hud {
-  position: absolute;
-  top: 16px;
-  left: 16px;
-  max-width: 320px;
-  width: min(320px, calc(100vw - 32px));
-  box-sizing: border-box;
-  padding: 16px 18px;
-  background: var(--panel);
+.mono,
+.orb-value,
+#radar-tile,
+#plate-level,
+#plate-tick,
+#xp-badge,
+#inventory-capacity,
+#skills-xp,
+#game-log,
+#hud-stats,
+.inv-qty,
+.skill-cell {
+  font-family: Consolas, "Lucida Console", "Courier New", monospace;
+}
+
+.iron-panel {
+  background:
+    radial-gradient(circle at 8px 8px, var(--rivet) 1.5px, transparent 1.6px),
+    radial-gradient(circle at calc(100% - 8px) 8px, var(--rivet) 1.5px, transparent 1.6px),
+    radial-gradient(circle at 8px calc(100% - 8px), var(--rivet) 1.5px, transparent 1.6px),
+    radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), var(--rivet) 1.5px, transparent 1.6px),
+    linear-gradient(180deg, #242824, var(--panel));
   border: 1px solid var(--line);
-  backdrop-filter: blur(8px);
-  pointer-events: none;
-  overflow: visible;
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 153, 0, 0.14),
+    0 0 0 1px #0a0b0a;
 }
 
-#hud h1,
-#hud h2,
-#hud p,
-#hud dl,
-#hud ul {
-  margin: 0;
-}
-
-#hud h1 {
-  font-size: 1.4rem;
-  letter-spacing: 0.04em;
-}
-
-#hud h2 {
-  margin: 14px 0 6px;
-  font-size: 0.78rem;
-  text-transform: uppercase;
-  letter-spacing: 0.12em;
-  color: var(--accent);
-}
-
-.eyebrow {
-  color: var(--muted);
-  font-size: 0.75rem;
-  text-transform: uppercase;
-  letter-spacing: 0.14em;
-  margin-bottom: 4px !important;
-}
-
-#hud-stats {
-  display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 4px 12px;
-  margin-top: 12px !important;
-  font-size: 0.9rem;
-}
-
-#hud-stats dt {
-  color: var(--muted);
-}
-
-#hud-stats dd {
-  margin: 0;
-  text-align: right;
-}
-
-#hud section p,
-#hud-npcs {
-  color: var(--muted);
-  font-size: 0.82rem;
-  line-height: 1.4;
-}
-
-#hud-npcs {
-  padding-left: 18px;
-}
-
-#drawer {
+#zone-plate {
   position: absolute;
-  top: 16px;
-  right: 16px;
-  width: min(420px, calc(100vw - 32px));
-  max-width: 420px;
-  box-sizing: border-box;
+  top: 10px;
+  left: 10px;
+  min-width: 168px;
+  padding: 8px 12px 8px 14px;
+  display: grid;
+  gap: 2px;
   pointer-events: none;
+  z-index: 4;
 }
 
-.drawer-toggle-row,
-#drawer-panel,
-#drawer button,
-#drawer input,
-#drawer label {
+#status-zone {
+  color: var(--accent);
+  font-size: 0.78rem;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+}
+
+#plate-level,
+#plate-tick {
+  color: var(--muted);
+  font-size: 0.68rem;
+  letter-spacing: 0.08em;
+}
+
+#plate-tick {
+  color: var(--rad);
+}
+
+#radar-cluster {
+  position: absolute;
+  top: 10px;
+  right: calc(var(--rail-width) + 16px);
+  display: flex;
+  gap: 8px;
+  align-items: flex-start;
+  pointer-events: none;
+  z-index: 4;
+}
+
+.orb-column,
+.radar-wrap,
+#icon-rail,
+#dock-drawer,
+#game-log,
+#follow-camera-toggle {
   pointer-events: auto;
 }
 
-.drawer-toggle-row {
+.orb-column {
+  display: grid;
+  gap: 6px;
+}
+
+.status-orb {
+  position: relative;
+  width: 42px;
+  height: 42px;
+  border-radius: 50%;
+  overflow: hidden;
+  background: #101210;
+  border: 2px solid var(--line);
+  box-shadow:
+    inset 0 0 0 1px rgba(255, 153, 0, 0.22),
+    0 0 0 1px #0a0b0a;
+}
+
+.status-orb.warn {
+  border-color: var(--rad);
+  box-shadow:
+    inset 0 0 0 1px rgba(57, 255, 20, 0.45),
+    0 0 8px rgba(57, 255, 20, 0.28);
+}
+
+.orb-fill {
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 100%;
+  opacity: 0.88;
+}
+
+.orb-hp .orb-fill { background: linear-gradient(#e07060, var(--hp)); }
+.orb-rad .orb-fill { background: linear-gradient(#8dff6a, #1f8a12); }
+.orb-spec .orb-fill { background: linear-gradient(#ffc056, #a85e00); }
+.orb-focus .orb-fill { background: linear-gradient(#8eb4c4, #345864); }
+
+.orb-value {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  font-size: 0.58rem;
+  font-weight: 700;
+  color: #f4ecd8;
+  text-shadow: 0 1px 2px #000;
+}
+
+.orb-focus .orb-value {
+  font-size: 0.52rem;
+  letter-spacing: 0.04em;
+}
+
+.xp-badge {
+  min-height: 22px;
+  padding: 3px 4px;
+  border: 1px solid var(--line);
+  background: var(--iron-dark);
+  color: var(--accent);
+  font-size: 0.58rem;
+  font-weight: 700;
+  text-align: center;
+  letter-spacing: 0.04em;
+}
+
+.radar-wrap {
+  width: 156px;
+  padding: 6px;
+}
+
+#radar-canvas {
+  display: block;
+  width: 144px;
+  height: 144px;
+  border-radius: 50%;
+  background: #101410;
+  border: 2px solid #4a4034;
+}
+
+.radar-meta {
   display: flex;
   justify-content: flex-end;
-  gap: 10px;
-  align-items: center;
-}
-
-.debug-toggle {
-  display: flex;
   gap: 6px;
-  align-items: center;
-  padding: 6px 8px;
-  background: var(--panel);
-  border: 1px solid var(--line);
+  margin-top: 5px;
+  font-size: 0.68rem;
+}
+
+#radar-tile {
   color: var(--muted);
-  font-size: 0.78rem;
 }
 
-#drawer-panel {
-  margin-top: 10px;
-  padding: 14px;
-  max-height: calc(100vh - 80px);
-  overflow: auto;
-  background: var(--panel);
+#follow-camera-toggle,
+#icon-rail button,
+#dock-drawer button,
+#game-log button,
+#drawer button,
+#inventory button {
   border: 1px solid var(--line);
+  background: linear-gradient(#2c2a24, #1a1c19);
+  color: var(--text);
+  cursor: pointer;
 }
 
-#drawer h2,
-#drawer h3,
-#drawer p,
-#drawer ul {
-  margin: 0;
+#follow-camera-toggle {
+  width: 100%;
+  margin-top: 5px;
+  padding: 4px 6px;
+  font-size: 0.68rem;
 }
 
-#drawer h2,
-#drawer h3 {
+#follow-camera-toggle.active,
+#icon-rail button.active,
+#dock-drawer button.active,
+#game-log button.active,
+#drawer button.active {
+  border-color: var(--accent);
   color: var(--accent);
-  font-size: 0.82rem;
-  letter-spacing: 0.08em;
+}
+
+#icon-rail {
+  position: absolute;
+  top: 10px;
+  right: 8px;
+  width: var(--rail-width);
+  display: grid;
+  gap: 4px;
+  z-index: 5;
+}
+
+#icon-rail button {
+  width: 42px;
+  height: 36px;
+  padding: 0;
+  font-size: 0.62rem;
+  letter-spacing: 0.04em;
   text-transform: uppercase;
 }
 
+#dock-drawer {
+  position: absolute;
+  top: calc(var(--radar-stack) + 8px);
+  right: calc(var(--rail-width) + 16px);
+  width: var(--dock-width);
+  min-width: 280px;
+  max-width: 310px;
+  max-height: calc(100vh - var(--radar-stack) - 24px);
+  overflow: auto;
+  z-index: 4;
+}
+
+#dock-resize {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 6px;
+  cursor: ew-resize;
+}
+
+#inventory,
+#drawer,
+#combat-hud,
+#skills-panel {
+  padding: 10px 10px 10px 12px;
+}
+
+#inventory[hidden],
+#drawer[hidden],
+#drawer [hidden],
+#combat-hud[hidden],
+#skills-panel[hidden],
+#dock-drawer[hidden],
+#game-log [hidden] {
+  display: none !important;
+}
+
+#inventory h2,
+#inventory h3,
+#drawer h2,
+#drawer h3,
+#combat-hud h2,
+#skills-panel h2,
+#game-log h2 {
+  margin: 0;
+  color: var(--accent);
+  font-size: 0.72rem;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+}
+
+#inventory h3,
+#drawer h3 {
+  margin-top: 10px;
+}
+
+#inventory p,
+#drawer p,
+#combat-hud p,
+#skills-panel p,
+#game-log p,
+#help-zone-notes li {
+  margin: 0;
+  color: var(--muted);
+  font-size: 0.74rem;
+  line-height: 1.4;
+}
+
+#inventory-capacity,
+#inventory-kept-note,
 #capacity-readout,
 #gear-readout,
 #drawer-status,
 #npc-role,
 #npc-summary,
 #npc-contract,
-#reclaim-readout {
-  color: var(--muted);
-  font-size: 0.8rem;
-  line-height: 1.4;
+#reclaim-readout,
+#contract-summary,
+#skills-xp,
+#combat-loadout,
+#combat-target,
+#combat-contract {
   margin-top: 6px;
 }
 
-#reclaim-panel {
-  margin-top: 14px;
-}
-
-.tab-row,
-.npc-actions,
-.toggle-grid {
-  display: flex;
-  flex-wrap: wrap;
-  gap: 6px;
-  margin-top: 10px;
-}
-
-.drawer-columns {
-  display: grid;
-  grid-template-columns: 1fr 1fr;
-  gap: 12px;
-  margin-top: 12px;
-}
-
-#drawer ul {
+#inventory ul,
+#drawer ul,
+#help-zone-notes {
   list-style: none;
   padding: 0;
-  margin-top: 8px;
+  margin: 8px 0 0;
   display: grid;
   gap: 6px;
 }
@@ -212,213 +365,136 @@ body,
   justify-content: space-between;
   gap: 8px;
   align-items: center;
-  font-size: 0.8rem;
+  font-size: 0.74rem;
 }
 
-#drawer button {
-  border: 1px solid var(--line);
-  background: #23281d;
-  color: var(--text);
-  padding: 5px 8px;
-  cursor: pointer;
-}
-
-#drawer button.active {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-.gear-panel,
-#npc-card {
-  margin-top: 14px;
-}
-
-.toggle-grid label {
-  display: flex;
-  gap: 6px;
-  align-items: center;
-  font-size: 0.78rem;
-  color: var(--text);
-}
-
-#inventory {
-  position: absolute;
-  left: 16px;
-  bottom: 16px;
-  width: min(320px, calc(100vw - 32px));
-  max-width: 320px;
-  box-sizing: border-box;
-  pointer-events: none;
-}
-
-.inventory-toggle-row,
-#inventory-panel,
-#inventory button {
-  pointer-events: auto;
-}
-
-.inventory-toggle-row {
-  display: flex;
-  justify-content: flex-start;
-}
-
-#inventory-toggle {
-  border: 1px solid var(--line);
-  background: #23281d;
-  color: var(--text);
-  padding: 6px 10px;
-  cursor: pointer;
-}
-
-#inventory-toggle.active {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-#inventory-panel {
-  margin-top: 8px;
-  padding: 12px;
-  max-height: min(300px, calc(100vh - 430px));
-  overflow: auto;
-  background: var(--panel);
-  border: 1px solid var(--line);
-}
-
-#inventory-panel h2,
-#inventory-panel h3,
-#inventory-panel p,
-#inventory-panel ul {
-  margin: 0;
-}
-
-#inventory-panel h2,
-#inventory-panel h3 {
-  color: var(--accent);
-  font-size: 0.78rem;
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-
-#inventory-panel h3 {
-  margin-top: 10px;
-}
-
-#inventory-capacity,
-#inventory-kept-note {
-  color: var(--muted);
-  font-size: 0.76rem;
-  line-height: 1.35;
-  margin-top: 4px;
-}
-
-#inventory-panel ul {
-  list-style: none;
-  padding: 0;
-  margin-top: 6px;
+.inv-grid {
   display: grid;
-  gap: 6px;
+  grid-template-columns: repeat(4, 1fr);
+  gap: 4px;
+  margin-top: 8px;
 }
 
-#inventory-panel li {
-  display: flex;
-  justify-content: space-between;
-  gap: 8px;
-  align-items: center;
-  font-size: 0.76rem;
-  padding: 6px;
-  border: 1px solid transparent;
-}
-
-#inventory-panel li.kept-item {
-  border-color: var(--accent);
-  background: rgba(196, 161, 90, 0.12);
-}
-
-.item-meta {
-  display: block;
-  color: var(--muted);
-  margin-top: 2px;
-}
-
-.kept-badge {
-  flex: none;
-  border: 1px solid var(--accent);
-  color: var(--accent);
+.inv-slot,
+.equip-slot,
+.skill-cell {
+  min-height: 46px;
+  border: 1px solid #3d3830;
+  background: #141614;
+  color: var(--text);
   font-size: 0.62rem;
-  letter-spacing: 0.06em;
-  padding: 2px 5px;
+  padding: 4px;
 }
 
-#combat-hud {
-  position: absolute;
-  left: 50%;
-  bottom: 16px;
-  transform: translateX(-50%);
-  width: min(520px, calc(100vw - 32px));
-  max-width: 520px;
-  box-sizing: border-box;
-  padding: 12px 14px;
-  background: var(--panel);
-  border: 1px solid var(--line);
-  pointer-events: auto;
+.inv-slot.filled {
+  background: #1c1f1b;
 }
 
-#combat-hud h2,
-#combat-hud p,
-#combat-hud dl,
-#combat-hud ol {
-  margin: 0;
+.inv-slot.kept {
+  border-color: var(--accent);
+  box-shadow: inset 0 0 0 1px rgba(255, 153, 0, 0.45);
 }
 
-#combat-hud h2 {
+.inv-slot .kept-mark {
+  display: block;
   color: var(--accent);
-  font-size: 0.78rem;
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
+  font-size: 0.48rem;
+  letter-spacing: 0.04em;
+  line-height: 1.15;
 }
 
-#combat-loadout,
-#combat-contract,
-#combat-log {
-  color: var(--muted);
-  font-size: 0.78rem;
-  line-height: 1.35;
+.inv-qty {
+  color: var(--rad);
+  font-weight: 700;
 }
 
-#combat-contract {
-  margin-top: 4px;
-  color: var(--accent);
-}
-
-#combat-stats {
+.equip-board {
   display: grid;
-  grid-template-columns: 1fr auto;
-  gap: 3px 12px;
-  margin-top: 8px;
-  font-size: 0.82rem;
+  grid-template-columns: repeat(3, 1fr);
+  gap: 4px;
+  margin: 8px 0;
 }
 
-#combat-stats dt {
+.equip-slot {
+  min-height: 52px;
+}
+
+.equip-slot.locked {
+  opacity: 0.55;
+  border-style: dashed;
+}
+
+.equip-slot strong,
+.inv-slot strong {
+  display: block;
+  font-size: 0.58rem;
   color: var(--muted);
+  letter-spacing: 0.06em;
 }
 
-#combat-stats dd {
-  margin: 0;
-  text-align: right;
-}
-
-.special-wrap,
-.focus-row {
-  display: flex;
-  gap: 8px;
-  align-items: center;
+.skill-grid {
+  display: grid;
+  grid-template-columns: repeat(10, 1fr);
+  gap: 3px;
   margin-top: 8px;
+}
+
+.skill-cell {
+  min-height: 22px;
+  display: grid;
+  place-items: center;
+  padding: 0;
+  color: #6d6758;
+}
+
+.skill-cell.reached {
+  color: var(--text);
+  background: #22261f;
+}
+
+.skill-cell.current {
+  border-color: var(--accent);
+  color: var(--accent);
+}
+
+.tab-row,
+.npc-actions,
+.toggle-grid,
+.contract-actions,
+.focus-row,
+.special-wrap,
+.log-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+.toggle-grid {
+  display: grid;
+}
+
+.toggle-grid label,
+.debug-toggle {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  font-size: 0.74rem;
+  color: var(--text);
+}
+
+#drawer button,
+#inventory button,
+#combat-hud button,
+#game-log button {
+  padding: 4px 7px;
+  font-size: 0.7rem;
 }
 
 .special-bar {
   flex: 1;
-  height: 10px;
-  background: #23281d;
+  height: 8px;
+  background: #141614;
   border: 1px solid var(--line);
 }
 
@@ -426,42 +502,65 @@ body,
   display: block;
   height: 100%;
   width: 0;
-  background: #c4a15a;
+  background: var(--accent);
 }
 
-.focus-row {
-  flex-wrap: wrap;
+#game-log {
+  position: absolute;
+  left: 10px;
+  bottom: 10px;
+  width: min(360px, calc(100vw - 24px));
+  padding: 8px;
+  z-index: 4;
 }
 
-#combat-hud button {
-  border: 1px solid var(--line);
-  background: #23281d;
-  color: var(--text);
-  padding: 4px 8px;
-  cursor: pointer;
-  font-size: 0.75rem;
+.log-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
 }
 
-#combat-hud button.active {
-  border-color: var(--accent);
-  color: var(--accent);
-}
-
-#combat-log {
-  margin-top: 8px;
-  padding-left: 18px;
-  max-height: 96px;
+#game-log-list {
+  margin: 6px 0 0;
+  padding-left: 16px;
+  max-height: 4.8em;
   overflow: auto;
+  color: var(--muted);
+  font-size: 0.7rem;
+  line-height: 1.3;
 }
 
-@media (max-width: 980px) {
-  #inventory {
-    bottom: 220px;
+#game-log-list.expanded {
+  max-height: 10em;
+}
+
+#game-log.collapsed #game-log-list,
+#game-log.collapsed .log-filters {
+  display: none;
+}
+
+@media (max-width: 860px) {
+  #radar-cluster {
+    right: calc(var(--rail-width) + 10px);
+    transform: scale(0.86);
+    transform-origin: top right;
+  }
+
+  #dock-drawer {
+    top: auto;
+    bottom: 132px;
+    max-height: min(38vh, 280px);
   }
 }
 
 @media (max-width: 720px) {
-  .drawer-columns {
-    grid-template-columns: 1fr;
+  #game-log {
+    width: min(280px, calc(100vw - 64px));
+  }
+
+  #dock-drawer {
+    right: calc(var(--rail-width) + 10px);
+    width: min(var(--dock-width), calc(100vw - 64px));
   }
 }

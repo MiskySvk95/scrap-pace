@@ -1,4 +1,5 @@
 import {
+  FILTER_CHARGE_MAX,
   computeInventoryCapacity,
   equipItem,
   shouldConsumeNeckFilter,
@@ -13,11 +14,12 @@ import {
   type Inventory,
   type Stash,
 } from "../core/stash.ts";
-import type {
-  EquipmentMap,
-  ItemCatalog,
-  NpcDefinition,
-  StashTab,
+import {
+  EQUIP_SLOTS,
+  type EquipmentMap,
+  type ItemCatalog,
+  type NpcDefinition,
+  type StashTab,
 } from "../core/types.ts";
 import { ITEM_CATALOG } from "../data/havenGate.ts";
 
@@ -26,6 +28,15 @@ export type DrawerTabId =
   | "scrap_crafting"
   | "consumables_filters"
   | "loot";
+
+export type DockTabId =
+  | "combat"
+  | "skills"
+  | "inventory"
+  | "gear"
+  | "stash"
+  | "contracts"
+  | "controls";
 
 const DRAWER_TABS: Array<{ id: DrawerTabId; label: string; stashTabs: StashTab[] }> =
   [
@@ -46,10 +57,12 @@ export interface GameUiState {
   ownedItemIds: Set<string>;
   catalog: ItemCatalog;
   zoneRadiation: number;
+  filterCharges: number;
   beltOwned: boolean;
   instantInteract: boolean;
   status: string;
   activeDrawerTab: DrawerTabId;
+  activeDockTab: DockTabId | null;
   drawerOpen: boolean;
   npc: NpcDefinition | null;
 }
@@ -60,6 +73,7 @@ export interface DrawerHandle {
   openNpc: (npc: NpcDefinition) => void;
   openStash: () => void;
   closeNpc: () => void;
+  openDockTab: (tab: DockTabId | null) => void;
 }
 
 export interface DrawerActions {
@@ -105,56 +119,63 @@ export function createDrawer(
   actions: DrawerActions,
 ): DrawerHandle {
   root.innerHTML = `
-    <div class="drawer-toggle-row">
-      <button type="button" id="drawer-toggle">Stash / Gear</button>
-      <button type="button" id="simulate-death">Simulate Death</button>
-      <label class="debug-toggle">
-        <input type="checkbox" id="instant-interact" />
-        Instant interact
-      </label>
-    </div>
-    <section id="drawer-panel" hidden>
+    <section id="stash-panel">
       <header>
-        <h2>Haven Gate Bank</h2>
+        <h2>Global Stash</h2>
         <p id="capacity-readout"></p>
       </header>
       <div class="tab-row" id="stash-tabs"></div>
-      <div class="drawer-columns">
-        <section>
-          <h3>Inventory</h3>
-          <ul id="inventory-list"></ul>
-          <button type="button" id="deposit-all">Deposit All (except equipped gear)</button>
-        </section>
-        <section>
-          <h3>Stash</h3>
-          <ul id="stash-list"></ul>
-        </section>
+      <section>
+        <h3>Pack</h3>
+        <ul id="inventory-list"></ul>
+        <button type="button" id="deposit-all">Deposit All (except equipped gear)</button>
+      </section>
+      <section>
+        <h3>Stash</h3>
+        <ul id="stash-list"></ul>
+      </section>
+    </section>
+    <section id="gear-panel" class="gear-panel">
+      <h2>Equipment / Slots</h2>
+      <div class="equip-board" id="equip-board"></div>
+      <div class="toggle-grid" id="gear-toggles"></div>
+      <p id="gear-readout"></p>
+    </section>
+    <section id="contracts-panel">
+      <h2>Contracts</h2>
+      <p id="contract-summary"></p>
+      <div class="contract-actions">
+        <button type="button" id="contract-assign">Assign Contract</button>
+        <button type="button" id="contract-skip">Skip</button>
+        <button type="button" id="contract-block">Block</button>
       </div>
-      <section class="gear-panel">
-        <h3>Slot / Equipment Tests</h3>
-        <div class="toggle-grid" id="gear-toggles"></div>
-        <p id="gear-readout"></p>
-      </section>
-      <section id="npc-card" hidden>
-        <h3 id="npc-name"></h3>
-        <p id="npc-role"></p>
-        <p id="npc-summary"></p>
-        <div class="npc-actions" id="npc-actions"></div>
-        <p id="npc-contract"></p>
-      </section>
       <section id="reclaim-panel" hidden>
         <h3>Gravestone Reclaim</h3>
         <p id="reclaim-readout"></p>
         <button type="button" id="reclaim-gravestone">Reclaim for 4 scrap</button>
       </section>
-      <p id="drawer-status"></p>
     </section>
+    <section id="controls-panel">
+      <h2>Help / Controls</h2>
+      <p>Left-click move/interact/attack · Left-drag pan · Right-drag orbit · Wheel zoom · WASD pan · Arrows orbit</p>
+      <h3 id="help-zone-heading">Haven Gate</h3>
+      <ul id="help-zone-notes"></ul>
+      <label class="debug-toggle">
+        <input type="checkbox" id="instant-interact" />
+        Instant interact
+      </label>
+      <button type="button" id="simulate-death">Simulate Death</button>
+    </section>
+    <section id="npc-card" hidden>
+      <h3 id="npc-name"></h3>
+      <p id="npc-role"></p>
+      <p id="npc-summary"></p>
+      <div class="npc-actions" id="npc-actions"></div>
+      <p id="npc-contract"></p>
+    </section>
+    <p id="drawer-status"></p>
   `;
 
-  const toggleBtn = root.querySelector<HTMLButtonElement>("#drawer-toggle");
-  const simulateBtn = root.querySelector<HTMLButtonElement>("#simulate-death");
-  const panel = root.querySelector<HTMLElement>("#drawer-panel");
-  const instant = root.querySelector<HTMLInputElement>("#instant-interact");
   const capacityReadout = root.querySelector<HTMLElement>("#capacity-readout");
   const tabRow = root.querySelector<HTMLElement>("#stash-tabs");
   const inventoryList = root.querySelector<HTMLUListElement>("#inventory-list");
@@ -162,6 +183,17 @@ export function createDrawer(
   const depositAllBtn = root.querySelector<HTMLButtonElement>("#deposit-all");
   const gearToggles = root.querySelector<HTMLElement>("#gear-toggles");
   const gearReadout = root.querySelector<HTMLElement>("#gear-readout");
+  const equipBoard = root.querySelector<HTMLElement>("#equip-board");
+  const stashPanel = root.querySelector<HTMLElement>("#stash-panel");
+  const gearPanel = root.querySelector<HTMLElement>("#gear-panel");
+  const contractsPanel = root.querySelector<HTMLElement>("#contracts-panel");
+  const controlsPanel = root.querySelector<HTMLElement>("#controls-panel");
+  const contractSummaryEl = root.querySelector<HTMLElement>("#contract-summary");
+  const assignBtn = root.querySelector<HTMLButtonElement>("#contract-assign");
+  const skipBtn = root.querySelector<HTMLButtonElement>("#contract-skip");
+  const blockBtn = root.querySelector<HTMLButtonElement>("#contract-block");
+  const instant = root.querySelector<HTMLInputElement>("#instant-interact");
+  const simulateBtn = root.querySelector<HTMLButtonElement>("#simulate-death");
   const npcCard = root.querySelector<HTMLElement>("#npc-card");
   const npcName = root.querySelector<HTMLElement>("#npc-name");
   const npcRole = root.querySelector<HTMLElement>("#npc-role");
@@ -174,10 +206,6 @@ export function createDrawer(
   const statusEl = root.querySelector<HTMLElement>("#drawer-status");
 
   if (
-    !toggleBtn ||
-    !simulateBtn ||
-    !panel ||
-    !instant ||
     !capacityReadout ||
     !tabRow ||
     !inventoryList ||
@@ -185,6 +213,17 @@ export function createDrawer(
     !depositAllBtn ||
     !gearToggles ||
     !gearReadout ||
+    !equipBoard ||
+    !stashPanel ||
+    !gearPanel ||
+    !contractsPanel ||
+    !controlsPanel ||
+    !contractSummaryEl ||
+    !assignBtn ||
+    !skipBtn ||
+    !blockBtn ||
+    !instant ||
+    !simulateBtn ||
     !npcCard ||
     !npcName ||
     !npcRole ||
@@ -199,10 +238,6 @@ export function createDrawer(
     throw new Error("Drawer markup failed to mount");
   }
 
-  const toggleButton = toggleBtn;
-  const simulateButton = simulateBtn;
-  const panelEl = panel;
-  const instantInput = instant;
   const capacityEl = capacityReadout;
   const tabsEl = tabRow;
   const inventoryEl = inventoryList;
@@ -210,6 +245,14 @@ export function createDrawer(
   const depositAllButton = depositAllBtn;
   const gearTogglesEl = gearToggles;
   const gearReadoutEl = gearReadout;
+  const equipBoardEl = equipBoard;
+  const stashPanelEl = stashPanel;
+  const gearPanelEl = gearPanel;
+  const contractsPanelEl = contractsPanel;
+  const controlsPanelEl = controlsPanel;
+  const contractSummaryNode = contractSummaryEl;
+  const instantInput = instant;
+  const simulateButton = simulateBtn;
   const npcCardEl = npcCard;
   const npcNameEl = npcName;
   const npcRoleEl = npcRole;
@@ -238,6 +281,16 @@ export function createDrawer(
   function applyEquipment(next: EquipmentMap): void {
     state.equipment = next;
     refreshOwned(state);
+    onChange();
+  }
+
+  function openDockTab(tab: DockTabId | null): void {
+    state.activeDockTab = tab;
+    state.drawerOpen = tab !== null || state.npc !== null;
+    if (tab !== null) {
+      state.npc = null;
+    }
+    render();
     onChange();
   }
 
@@ -344,7 +397,45 @@ export function createDrawer(
     gearTogglesEl.append(wrap);
   }
 
+  function renderEquipBoard(): void {
+    const main = state.equipment.MAIN_HAND
+      ? state.catalog[state.equipment.MAIN_HAND]
+      : undefined;
+    const twoHandLock = Boolean(main?.twoHanded);
+    equipBoardEl.innerHTML = "";
+    for (const slot of EQUIP_SLOTS) {
+      const cell = document.createElement("div");
+      cell.className = "equip-slot";
+      const itemId = state.equipment[slot];
+      const locked = slot === "OFF_HAND" && twoHandLock;
+      if (locked) {
+        cell.classList.add("locked");
+      }
+      const backNote =
+        slot === "BACK"
+          ? state.equipment.BACK === "BACK_QUIVER"
+            ? "XOR pack"
+            : state.equipment.BACK === "BACK_PACK_10"
+              ? "XOR quiver"
+              : "quiver/pack"
+          : slot === "HEAD" && state.equipment.HEAD
+            ? "mask"
+            : slot === "NECK" && state.equipment.NECK
+              ? "filter"
+              : slot === "BELT" && state.beltOwned && state.equipment.BELT === "belt_pack"
+                ? "owned+equipped"
+                : "";
+      cell.innerHTML = `
+        <strong>${slot}${locked ? " LOCK" : ""}</strong>
+        <span>${itemId ? itemName(itemId) : "empty"}</span>
+        ${backNote ? `<span class="item-meta">${backNote}</span>` : ""}
+      `;
+      equipBoardEl.append(cell);
+    }
+  }
+
   function renderGear(): void {
+    renderEquipBoard();
     gearTogglesEl.innerHTML = "";
 
     addToggle("Equip Hunting Bow (2H)", state.equipment.MAIN_HAND === "hunting_bow", (on) => {
@@ -371,6 +462,59 @@ export function createDrawer(
             ? "Hunting Bow equipped; OFF_HAND cleared."
             : result.reason ?? "Could not equip bow.",
         );
+      } else {
+        applyEquipment(unequipSlot(state.equipment, "MAIN_HAND").equipment);
+        setStatus("Unequipped main hand.");
+      }
+    });
+
+    addToggle(
+      "Equip Makeshift Crossbow (2H)",
+      state.equipment.MAIN_HAND === "makeshift_crossbow",
+      (on) => {
+        if (on) {
+          const result = equipItem(
+            state.equipment,
+            state.catalog.makeshift_crossbow!,
+            state.catalog,
+          );
+          applyEquipment(result.equipment);
+          setStatus(
+            result.ok
+              ? "Makeshift Crossbow equipped; OFF_HAND cleared."
+              : result.reason ?? "Could not equip crossbow.",
+          );
+        } else {
+          applyEquipment(unequipSlot(state.equipment, "MAIN_HAND").equipment);
+          setStatus("Unequipped main hand.");
+        }
+      },
+    );
+
+    addToggle("Equip Wooden Javelin", state.equipment.MAIN_HAND === "wooden_javelin", (on) => {
+      if (on) {
+        const result = equipItem(
+          state.equipment,
+          state.catalog.wooden_javelin!,
+          state.catalog,
+        );
+        applyEquipment(result.equipment);
+        setStatus(result.ok ? "Wooden Javelin equipped." : result.reason ?? "Could not equip javelin.");
+      } else {
+        applyEquipment(unequipSlot(state.equipment, "MAIN_HAND").equipment);
+        setStatus("Unequipped main hand.");
+      }
+    });
+
+    addToggle("Equip Scrap Spike", state.equipment.MAIN_HAND === "scrap_spike", (on) => {
+      if (on) {
+        const result = equipItem(
+          state.equipment,
+          state.catalog.scrap_spike!,
+          state.catalog,
+        );
+        applyEquipment(result.equipment);
+        setStatus(result.ok ? "Scrap Spike equipped." : result.reason ?? "Could not equip spike.");
       } else {
         applyEquipment(unequipSlot(state.equipment, "MAIN_HAND").equipment);
         setStatus("Unequipped main hand.");
@@ -474,6 +618,9 @@ export function createDrawer(
               .equipment
           : unequipSlot(state.equipment, "NECK").equipment,
       );
+      if (on && state.filterCharges <= 0) {
+        state.filterCharges = FILTER_CHARGE_MAX;
+      }
       setStatus(on ? "Filter equipped." : "Filter removed.");
     });
 
@@ -597,10 +744,19 @@ export function createDrawer(
 
   function render(): void {
     refreshOwned(state);
-    panelEl.hidden = !state.drawerOpen;
+    const npcOpen = state.npc !== null;
+    stashPanelEl.hidden = npcOpen || state.activeDockTab !== "stash";
+    gearPanelEl.hidden = npcOpen || state.activeDockTab !== "gear";
+    contractsPanelEl.hidden = npcOpen || state.activeDockTab !== "contracts";
+    controlsPanelEl.hidden = npcOpen || state.activeDockTab !== "controls";
+    const drawerTabs = new Set(["stash", "gear", "contracts", "controls"]);
+    root.hidden =
+      !state.drawerOpen ||
+      (!npcOpen && !drawerTabs.has(state.activeDockTab ?? ""));
     instantInput.checked = state.instantInteract;
     const capacity = currentCapacity();
     capacityEl.textContent = `Inventory ${usedInventorySlots(state.inventory)} / ${capacity}`;
+    contractSummaryNode.textContent = actions.contractSummary();
     renderTabs();
     renderInventory();
     renderStash();
@@ -610,11 +766,6 @@ export function createDrawer(
     statusNode.textContent = state.status;
   }
 
-  toggleButton.addEventListener("click", () => {
-    state.drawerOpen = !state.drawerOpen;
-    render();
-  });
-
   simulateButton.addEventListener("click", () => {
     setStatus(actions.simulateDeath());
     onChange();
@@ -622,6 +773,19 @@ export function createDrawer(
 
   reclaimButton.addEventListener("click", () => {
     setStatus(actions.reclaimGravestone());
+    onChange();
+  });
+
+  assignBtn.addEventListener("click", () => {
+    setStatus(actions.assignContract());
+    onChange();
+  });
+  skipBtn.addEventListener("click", () => {
+    setStatus(actions.skipContract());
+    onChange();
+  });
+  blockBtn.addEventListener("click", () => {
+    setStatus(actions.blockContract());
     onChange();
   });
 
@@ -652,20 +816,24 @@ export function createDrawer(
   return {
     render,
     setStatus,
+    openDockTab,
     openNpc: (npc) => {
       state.npc = npc;
+      state.activeDockTab = null;
       state.drawerOpen = true;
       setStatus(`${npc.name} is ready to talk.`);
       render();
     },
     openStash: () => {
       state.npc = null;
+      state.activeDockTab = "stash";
       state.drawerOpen = true;
       setStatus("Global Stash opened.");
       render();
     },
     closeNpc: () => {
       state.npc = null;
+      state.drawerOpen = state.activeDockTab !== null;
       render();
     },
   };

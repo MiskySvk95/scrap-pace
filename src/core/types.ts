@@ -18,8 +18,11 @@ export type WeaponClass =
   | "bow"
   | "crossbow"
   | "javelin"
+  | "thrown"
   | "melee"
   | "firearm";
+
+export type AmmoType = "arrow" | "bolt";
 
 export type SpecialAttackId = "precise_shot" | "rapid_slash" | "shield_pierce";
 
@@ -51,6 +54,7 @@ export interface ItemDefinition {
   twoHanded?: boolean;
   dualWield?: boolean;
   weaponClass?: WeaponClass;
+  ammoType?: AmmoType;
   attackSpeedTicks?: number;
   accuracy?: number;
   damage?: number;

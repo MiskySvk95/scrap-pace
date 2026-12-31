@@ -6,6 +6,8 @@ import {
   computeInventoryCapacity,
   equipItem,
   isSilentWeapon,
+  consumeFilterCharge,
+  isRadiationProtected,
   shouldConsumeNeckFilter,
   validateEquipment,
 } from "./slots.ts";
@@ -18,6 +20,7 @@ describe("equipment and slots", () => {
     expect(isSilentWeapon(ITEM_CATALOG.hunting_bow!)).toBe(true);
     expect(isSilentWeapon(ITEM_CATALOG.makeshift_crossbow!)).toBe(true);
     expect(isSilentWeapon(ITEM_CATALOG.wooden_javelin!)).toBe(true);
+    expect(isSilentWeapon(ITEM_CATALOG.scrap_spike!)).toBe(true);
     expect(isSilentWeapon(ITEM_CATALOG.pipe_club!)).toBe(true);
     expect(isSilentWeapon(ITEM_CATALOG.rusted_pistol!)).toBe(false);
 
@@ -152,5 +155,22 @@ describe("equipment and slots", () => {
         zoneRadiation: 3,
       }),
     ).toBe(true);
+    expect(
+      isRadiationProtected({
+        equipment,
+        catalog: ITEM_CATALOG,
+        zoneRadiation: 3,
+        filterCharges: 4,
+      }),
+    ).toBe(true);
+    expect(
+      isRadiationProtected({
+        equipment,
+        catalog: ITEM_CATALOG,
+        zoneRadiation: 3,
+        filterCharges: 0,
+      }),
+    ).toBe(false);
+    expect(consumeFilterCharge(2)).toBe(1);
   });
 });

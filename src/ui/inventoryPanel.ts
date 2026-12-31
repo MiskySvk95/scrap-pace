@@ -1,17 +1,11 @@
 import {
   collectCarriedItems,
-  itemUnitValue,
   selectKeptItems,
-  stackValue,
   type CarriedItem,
 } from "../core/death.ts";
 import { computeInventoryCapacity } from "../core/slots.ts";
 import { usedInventorySlots, type Inventory } from "../core/stash.ts";
-import {
-  EQUIP_SLOTS,
-  type EquipmentMap,
-  type ItemCatalog,
-} from "../core/types.ts";
+import type { EquipmentMap, ItemCatalog } from "../core/types.ts";
 
 export interface InventoryPanelHandle {
   render: () => void;
@@ -36,38 +30,26 @@ export function createInventoryPanel(
   catalog: ItemCatalog,
 ): InventoryPanelHandle {
   root.innerHTML = `
-    <div class="inventory-toggle-row">
-      <button type="button" id="inventory-toggle">Inventory</button>
-    </div>
-    <section id="inventory-panel" hidden>
+    <section id="inventory-panel">
       <header>
         <h2>Inventory</h2>
         <p id="inventory-capacity"></p>
         <p id="inventory-kept-note">Top 3 highest-value carried stacks are kept on death.</p>
       </header>
-      <h3>Equipped</h3>
-      <ul id="inventory-equipped"></ul>
-      <h3>Pack</h3>
-      <ul id="inventory-pack"></ul>
+      <div class="inv-grid" id="inventory-grid"></div>
     </section>
   `;
 
-  const toggleBtn = root.querySelector<HTMLButtonElement>("#inventory-toggle");
   const panel = root.querySelector<HTMLElement>("#inventory-panel");
   const capacityEl = root.querySelector<HTMLElement>("#inventory-capacity");
-  const equippedEl = root.querySelector<HTMLUListElement>("#inventory-equipped");
-  const packEl = root.querySelector<HTMLUListElement>("#inventory-pack");
+  const gridEl = root.querySelector<HTMLElement>("#inventory-grid");
 
-  if (!toggleBtn || !panel || !capacityEl || !equippedEl || !packEl) {
+  if (!panel || !capacityEl || !gridEl) {
     throw new Error("Inventory panel markup failed to mount");
   }
 
-  const toggleButton = toggleBtn;
-  const panelEl = panel;
   const capacityNode = capacityEl;
-  const equippedNode = equippedEl;
-  const packNode = packEl;
-  let open = true;
+  const gridNode = gridEl;
 
   function keptKeys(): Set<string> {
     const equipment = getEquipment();
@@ -96,85 +78,37 @@ export function createInventoryPanel(
     return keys;
   }
 
-  function appendRow(
-    list: HTMLUListElement,
-    options: {
-      name: string;
-      quantity: number;
-      unitValue: number;
-      stackValue: number;
-      slotType: string;
-      kept: boolean;
-    },
-  ): void {
-    const item = document.createElement("li");
-    item.className = options.kept ? "kept-item" : "";
-    item.innerHTML = `
-      <div>
-        <strong>${options.name}</strong>
-        <span class="item-meta">${options.slotType} · ×${options.quantity} · ${options.unitValue} ea · ${options.stackValue} total</span>
-      </div>
-      ${options.kept ? `<span class="kept-badge">KEPT ON DEATH</span>` : ""}
-    `;
-    list.append(item);
-  }
-
   function render(): void {
-    panelEl.hidden = !open;
-    toggleButton.classList.toggle("active", open);
     const equipment = getEquipment();
     const inventory = getInventory();
     const capacity = computeInventoryCapacity(equipment, catalog, getOwned());
     capacityNode.textContent = `Pack ${usedInventorySlots(inventory)} / ${capacity}`;
     const kept = keptKeys();
+    gridNode.innerHTML = "";
 
-    equippedNode.innerHTML = "";
-    let equippedCount = 0;
-    for (const slot of EQUIP_SLOTS) {
-      const itemId = equipment[slot];
-      if (!itemId) {
+    for (let index = 0; index < capacity; index += 1) {
+      const slot = document.createElement("div");
+      slot.className = "inv-slot";
+      const stack = inventory.stacks[index];
+      if (!stack) {
+        slot.innerHTML = `<strong>${index + 1}</strong>`;
+        gridNode.append(slot);
         continue;
       }
-      equippedCount += 1;
-      appendRow(equippedNode, {
-        name: itemName(catalog, itemId),
-        quantity: 1,
-        unitValue: itemUnitValue(catalog, itemId),
-        stackValue: stackValue(catalog, itemId, 1),
-        slotType: slot,
-        kept: kept.has(`eq:${slot}:${itemId}`),
-      });
-    }
-    if (equippedCount === 0) {
-      const empty = document.createElement("li");
-      empty.textContent = "Nothing equipped.";
-      equippedNode.append(empty);
-    }
-
-    packNode.innerHTML = "";
-    if (inventory.stacks.length === 0) {
-      const empty = document.createElement("li");
-      empty.textContent = "Pack is empty.";
-      packNode.append(empty);
-    } else {
-      inventory.stacks.forEach((stack, index) => {
-        const def = catalog[stack.itemId];
-        appendRow(packNode, {
-          name: itemName(catalog, stack.itemId),
-          quantity: stack.quantity,
-          unitValue: itemUnitValue(catalog, stack.itemId),
-          stackValue: stackValue(catalog, stack.itemId, stack.quantity),
-          slotType: def?.slot ?? def?.category ?? "item",
-          kept: kept.has(`inv:${index}:${stack.itemId}:${stack.quantity}`),
-        });
-      });
+      const isKept = kept.has(`inv:${index}:${stack.itemId}:${stack.quantity}`);
+      slot.classList.add("filled");
+      if (isKept) {
+        slot.classList.add("kept");
+      }
+      slot.title = itemName(catalog, stack.itemId);
+      slot.innerHTML = `
+        <strong>${itemName(catalog, stack.itemId)}</strong>
+        <span class="inv-qty">×${stack.quantity}</span>
+        ${isKept ? `<span class="kept-mark">KEPT ON DEATH</span>` : ""}
+      `;
+      gridNode.append(slot);
     }
   }
-
-  toggleButton.addEventListener("click", () => {
-    open = !open;
-    render();
-  });
 
   render();
   return { render };
