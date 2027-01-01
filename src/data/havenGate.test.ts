@@ -30,6 +30,9 @@ describe("Haven Gate starter data", () => {
       "Scav Hound",
       "Stray Scavenger",
       "Gate to Rustyard",
+      "Dust Hound",
+      "Ash Jackal",
+      "Scrap Beast",
     ]);
     expect(
       HAVEN_GATE_MARKERS.filter((marker) => marker.kind === "target").map(
@@ -39,6 +42,9 @@ describe("Haven Gate starter data", () => {
       { x: 20, z: 16 },
       { x: 22, z: 14 },
       { x: 22, z: 20 },
+      { x: 26, z: 27 },
+      { x: 27, z: 27 },
+      { x: 25, z: 28 },
     ]);
   });
 

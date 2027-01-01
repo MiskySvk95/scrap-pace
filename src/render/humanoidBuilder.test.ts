@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import * as THREE from "three";
 import { emptyEquipment } from "../core/types.ts";
 import { ITEM_CATALOG } from "../data/havenGate.ts";
 import {
@@ -55,6 +56,27 @@ describe("articulated humanoid equipment", () => {
     expect(rig.root.getObjectByName("leftArm")).toBeTruthy();
     expect(rig.root.getObjectByName("rightLeg")).toBeTruthy();
     expect(rig.root.getObjectByName("socket_mainHand")).toBeTruthy();
+
+    let sculpted = 0;
+    let cubes = 0;
+    rig.root.traverse((object) => {
+      if (!(object instanceof THREE.Mesh)) {
+        return;
+      }
+      if (object.geometry instanceof THREE.BoxGeometry) {
+        cubes += 1;
+      }
+      if (
+        object.geometry instanceof THREE.CapsuleGeometry ||
+        object.geometry instanceof THREE.CylinderGeometry ||
+        object.geometry instanceof THREE.SphereGeometry ||
+        object.geometry instanceof THREE.LatheGeometry
+      ) {
+        sculpted += 1;
+      }
+    });
+    expect(sculpted).toBeGreaterThan(12);
+    expect(cubes).toBe(0);
 
     const equipment = emptyEquipment();
     equipment.BACK = "BACK_QUIVER";

@@ -1,6 +1,5 @@
 import {
   MAX_LEVEL,
-  MIN_LEVEL,
   levelForXp,
   progressToNextLevel,
   xpRemainingToNext,
@@ -10,16 +9,54 @@ export interface SkillsPanelHandle {
   render: () => void;
 }
 
+export interface SkillsPanelState {
+  combatXp: number;
+  contractingXp: number;
+}
+
+interface SkillRow {
+  id: string;
+  icon: string;
+  label: string;
+  xp: number;
+}
+
+function skillRows(state: SkillsPanelState): SkillRow[] {
+  return [
+    { id: "melee", icon: "MEL", label: "Melee", xp: state.combatXp },
+    { id: "ranged", icon: "RNG", label: "Ranged", xp: state.combatXp },
+    { id: "defense", icon: "DEF", label: "Defense", xp: state.combatXp },
+    { id: "contracting", icon: "CTR", label: "Contracting", xp: state.contractingXp },
+    { id: "scavenging", icon: "SCV", label: "Scavenging", xp: 0 },
+    { id: "crafting", icon: "CRF", label: "Crafting", xp: 0 },
+    { id: "filtering", icon: "FLT", label: "Filtering", xp: 0 },
+  ];
+}
+
+function skillTooltip(row: SkillRow): string {
+  const level = levelForXp(row.xp);
+  const track =
+    row.id === "contracting"
+      ? "Contracting XP"
+      : row.id === "melee" || row.id === "ranged" || row.id === "defense"
+        ? "Combat XP"
+        : "XP";
+  if (level >= MAX_LEVEL) {
+    return `${row.label} ${level}/${MAX_LEVEL} · ${row.xp} ${track} · maxed`;
+  }
+  return `${row.label} ${level}/${MAX_LEVEL} · ${row.xp} ${track} · ${xpRemainingToNext(row.xp)} to next · ${Math.round(progressToNextLevel(row.xp) * 100)}%`;
+}
+
 export function createSkillsPanel(
   root: HTMLElement,
-  getXp: () => number,
+  getState: () => SkillsPanelState,
 ): SkillsPanelHandle {
   root.innerHTML = `
     <section>
       <h2>Skills</h2>
+      <div class="skill-grid" id="skill-grid"></div>
       <p id="skills-level"></p>
       <p id="skills-xp"></p>
-      <div class="skill-grid" id="skill-grid"></div>
     </section>
   `;
 
@@ -35,25 +72,26 @@ export function createSkillsPanel(
   const gridNode = grid;
 
   function render(): void {
-    const xp = getXp();
-    const level = levelForXp(xp);
-    levelNode.textContent = `Combat ${level} / ${MAX_LEVEL}`;
+    const state = getState();
+    const combatLevel = levelForXp(state.combatXp);
+    levelNode.textContent = `Combat ${combatLevel} / ${MAX_LEVEL}`;
     xpNode.textContent =
-      level >= MAX_LEVEL
-        ? `${xp} XP · maxed`
-        : `${xp} XP · ${xpRemainingToNext(xp)} to next · ${Math.round(progressToNextLevel(xp) * 100)}%`;
+      combatLevel >= MAX_LEVEL
+        ? `${state.combatXp} XP · maxed`
+        : `${state.combatXp} XP · ${xpRemainingToNext(state.combatXp)} to next · ${Math.round(progressToNextLevel(state.combatXp) * 100)}%`;
+
     gridNode.innerHTML = "";
-    for (let value = MIN_LEVEL; value <= MAX_LEVEL; value += 1) {
+    for (const row of skillRows(state)) {
+      const level = levelForXp(row.xp);
       const cell = document.createElement("div");
       cell.className = "skill-cell";
-      if (value < level) {
-        cell.classList.add("reached");
-      }
-      if (value === level) {
-        cell.classList.add("reached", "current");
-      }
-      cell.textContent = String(value);
-      cell.title = `Combat level ${value}`;
+      cell.title = skillTooltip(row);
+      cell.innerHTML = `
+        <span class="skill-icon">${row.icon}</span>
+        <span class="skill-name">${row.label}</span>
+        <span class="skill-level">${level}/${MAX_LEVEL}</span>
+        <span class="skill-bar"><span class="skill-bar-fill" style="width:${Math.round(progressToNextLevel(row.xp) * 100)}%"></span></span>
+      `;
       gridNode.append(cell);
     }
   }

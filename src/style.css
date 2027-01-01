@@ -57,21 +57,29 @@ body,
 #game-log,
 #hud-stats,
 .inv-qty,
-.skill-cell {
+.skill-cell,
+.skill-level,
+.skill-icon {
   font-family: Consolas, "Lucida Console", "Courier New", monospace;
 }
 
 .iron-panel {
   background:
-    radial-gradient(circle at 8px 8px, var(--rivet) 1.5px, transparent 1.6px),
-    radial-gradient(circle at calc(100% - 8px) 8px, var(--rivet) 1.5px, transparent 1.6px),
-    radial-gradient(circle at 8px calc(100% - 8px), var(--rivet) 1.5px, transparent 1.6px),
-    radial-gradient(circle at calc(100% - 8px) calc(100% - 8px), var(--rivet) 1.5px, transparent 1.6px),
-    linear-gradient(180deg, #242824, var(--panel));
-  border: 1px solid var(--line);
+    radial-gradient(circle at 7px 7px, #c4b08a 1.1px, #6a5a42 1.7px, transparent 2.1px),
+    radial-gradient(circle at calc(100% - 7px) 7px, #c4b08a 1.1px, #6a5a42 1.7px, transparent 2.1px),
+    radial-gradient(circle at 7px calc(100% - 7px), #c4b08a 1.1px, #6a5a42 1.7px, transparent 2.1px),
+    radial-gradient(circle at calc(100% - 7px) calc(100% - 7px), #c4b08a 1.1px, #6a5a42 1.7px, transparent 2.1px),
+    linear-gradient(180deg, rgba(255, 236, 196, 0.08), transparent 28%),
+    linear-gradient(180deg, #2c302c, #161814 46%, var(--panel-strong));
+  border: 1px solid #6a5c48;
   box-shadow:
-    inset 0 0 0 1px rgba(255, 153, 0, 0.14),
-    0 0 0 1px #0a0b0a;
+    inset 0 1px 0 rgba(255, 232, 186, 0.16),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.55),
+    inset 1px 0 0 rgba(255, 214, 140, 0.08),
+    inset -1px 0 0 rgba(0, 0, 0, 0.4),
+    inset 0 0 0 1px rgba(255, 153, 0, 0.16),
+    0 0 0 1px #070807,
+    0 8px 18px rgba(0, 0, 0, 0.38);
 }
 
 #zone-plate {
@@ -91,6 +99,7 @@ body,
   font-size: 0.78rem;
   letter-spacing: 0.12em;
   text-transform: uppercase;
+  text-shadow: 0 1px 0 #000, 0 0 8px rgba(255, 153, 0, 0.28);
 }
 
 #plate-level,
@@ -138,6 +147,8 @@ body,
   background: #101210;
   border: 2px solid var(--line);
   box-shadow:
+    inset 0 1px 0 rgba(255, 232, 186, 0.18),
+    inset 0 -2px 4px rgba(0, 0, 0, 0.45),
     inset 0 0 0 1px rgba(255, 153, 0, 0.22),
     0 0 0 1px #0a0b0a;
 }
@@ -171,7 +182,7 @@ body,
   font-size: 0.58rem;
   font-weight: 700;
   color: #f4ecd8;
-  text-shadow: 0 1px 2px #000;
+  text-shadow: 0 1px 0 #000, 0 0 4px rgba(0, 0, 0, 0.7);
 }
 
 .orb-focus .orb-value {
@@ -183,12 +194,17 @@ body,
   min-height: 22px;
   padding: 3px 4px;
   border: 1px solid var(--line);
-  background: var(--iron-dark);
+  background:
+    linear-gradient(180deg, rgba(255, 236, 196, 0.08), transparent 40%),
+    var(--iron-dark);
   color: var(--accent);
   font-size: 0.58rem;
   font-weight: 700;
   text-align: center;
   letter-spacing: 0.04em;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 186, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.45);
 }
 
 .radar-wrap {
@@ -224,9 +240,14 @@ body,
 #drawer button,
 #inventory button {
   border: 1px solid var(--line);
-  background: linear-gradient(#2c2a24, #1a1c19);
+  background:
+    linear-gradient(180deg, rgba(255, 236, 196, 0.1), transparent 42%),
+    linear-gradient(#323028, #1a1c19);
   color: var(--text);
   cursor: pointer;
+  box-shadow:
+    inset 0 1px 0 rgba(255, 232, 186, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.4);
 }
 
 #follow-camera-toggle {
@@ -262,6 +283,11 @@ body,
   font-size: 0.62rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+  background:
+    radial-gradient(circle at 6px 6px, #c4b08a 0.9px, #6a5a42 1.4px, transparent 1.8px),
+    radial-gradient(circle at calc(100% - 6px) 6px, #c4b08a 0.9px, #6a5a42 1.4px, transparent 1.8px),
+    linear-gradient(180deg, rgba(255, 236, 196, 0.1), transparent 42%),
+    linear-gradient(#323028, #1a1c19);
 }
 
 #dock-drawer {
@@ -314,6 +340,7 @@ body,
   font-size: 0.72rem;
   letter-spacing: 0.1em;
   text-transform: uppercase;
+  text-shadow: 0 1px 0 #000;
 }
 
 #inventory h3,
@@ -380,10 +407,13 @@ body,
 .skill-cell {
   min-height: 46px;
   border: 1px solid #3d3830;
-  background: #141614;
+  background:
+    linear-gradient(180deg, rgba(255, 236, 196, 0.04), transparent 36%),
+    #141614;
   color: var(--text);
   font-size: 0.62rem;
   padding: 4px;
+  box-shadow: inset 0 1px 0 rgba(255, 232, 186, 0.06);
 }
 
 .inv-slot.filled {
@@ -434,27 +464,65 @@ body,
 
 .skill-grid {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
-  gap: 3px;
+  grid-template-columns: 1fr;
+  gap: 4px;
   margin-top: 8px;
 }
 
 .skill-cell {
-  min-height: 22px;
+  min-height: 34px;
+  display: grid;
+  grid-template-columns: 28px 1fr auto;
+  grid-template-rows: auto 4px;
+  column-gap: 6px;
+  row-gap: 3px;
+  align-items: center;
+  padding: 4px 6px;
+  color: var(--text);
+}
+
+.skill-icon {
+  grid-row: 1 / span 2;
   display: grid;
   place-items: center;
-  padding: 0;
-  color: #6d6758;
-}
-
-.skill-cell.reached {
-  color: var(--text);
-  background: #22261f;
-}
-
-.skill-cell.current {
-  border-color: var(--accent);
+  height: 24px;
+  border: 1px solid #3d3830;
+  background: #1a1c19;
   color: var(--accent);
+  font-size: 0.52rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+}
+
+.skill-name {
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+}
+
+.skill-level {
+  color: var(--accent);
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.skill-bar {
+  grid-column: 2 / span 2;
+  display: block;
+  height: 4px;
+  background: #101210;
+  border: 1px solid #3d3830;
+}
+
+.skill-bar-fill {
+  display: block;
+  height: 100%;
+  width: 0;
+  background: var(--accent);
+}
+
+#skills-level,
+#skills-xp {
+  margin-top: 8px;
 }
 
 .tab-row,

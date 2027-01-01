@@ -11,7 +11,24 @@ import {
   swapWithHavenGateOverride,
   tagPickableMeshes,
 } from "./modelLoader.ts";
-import { placeHavenScenery } from "./havenScenery.ts";
+import { havenPenFloorTiles } from "../data/havenPen.ts";
+import {
+  havenGroveTiles,
+  havenPondShoreTiles,
+  havenPondWaterTiles,
+} from "../data/havenWilds.ts";
+import {
+  havenMainRoadTiles,
+  havenPathTiles,
+  havenStainTiles,
+  placeHavenScenery,
+  tickHavenWater,
+} from "./havenScenery.ts";
+import { createHavenFolk, type HavenFolkHandle } from "./havenFolk.ts";
+import {
+  createHavenAtmosphere,
+  tickSwayingDetails,
+} from "./atmosphere.ts";
 import {
   createBarrelProp,
   createBarrierProp,
@@ -21,8 +38,13 @@ import {
   disposeObject3D,
   placeholderKindForMarker,
 } from "./placeholders.ts";
-import { createDirtTexture, type TerrainPalette } from "./terrain.ts";
+import { createDirtTextures, type TerrainPalette } from "./terrain.ts";
 import { flatStandard, isFlatShadedMaterial } from "./materials.ts";
+import {
+  contactShadowRadiusForKind,
+  createContactShadow,
+  disposeContactShadowResources,
+} from "./contactShadow.ts";
 
 export interface SceneMarker {
   id: string;
@@ -89,13 +111,15 @@ export interface CameraState {
   distance: number;
 }
 
-const MIN_DISTANCE = 8;
-const MAX_DISTANCE = 48;
-const MIN_PITCH = 0.35;
-const MAX_PITCH = 1.35;
+const MIN_DISTANCE = 6;
+const MAX_DISTANCE = 42;
+const MIN_PITCH = 0.38;
+const MAX_PITCH = 1.12;
 const CLICK_THRESHOLD_PX = 5;
-const HAVEN_SKY = 0xc4a07a;
-const RUSTYARD_SKY = 0xb8834a;
+const HAVEN_SKY = 0x8d6a48;
+const HAVEN_FOG = 0x6e5340;
+const HAVEN_FOG_DENSITY = 0.009;
+const RUSTYARD_SKY = 0xb88852;
 const FOLLOW_RESUME_MS = 1800;
 const FOLLOW_LERP = 0.14;
 
@@ -106,6 +130,7 @@ interface MarkerView {
   pickMeshes: THREE.Mesh[];
   materials: THREE.MeshStandardMaterial[];
   label: THREE.Sprite;
+  contactShadow: THREE.Mesh;
   markerVisible: boolean;
   hpBar: THREE.Sprite | null;
   hp: number | null;
@@ -304,17 +329,20 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
   renderer.setClearColor(HAVEN_SKY, 1);
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.22;
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
 
   const scene = new THREE.Scene();
   scene.background = new THREE.Color(HAVEN_SKY);
-  scene.fog = new THREE.FogExp2(HAVEN_SKY, 0.028);
+  scene.fog = new THREE.FogExp2(HAVEN_FOG, HAVEN_FOG_DENSITY);
 
   const camera = new THREE.PerspectiveCamera(50, 1, 0.1, 200);
   const raycaster = new THREE.Raycaster();
   const pointerNdc = new THREE.Vector2();
 
-  const hemi = new THREE.HemisphereLight(0xf0d2a8, 0x5a4634, 0.88);
-  const sun = new THREE.DirectionalLight(0xffd4a0, 1.28);
+  const hemi = new THREE.HemisphereLight(0xa8b6c4, 0x2c221a, 0.48);
+  const sun = new THREE.DirectionalLight(0xf0b45a, 1.88);
   sun.position.set(14, 24, 10);
   sun.castShadow = true;
   sun.shadow.mapSize.set(2048, 2048);
@@ -361,12 +389,30 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     };
   }
 
-  let dirtTexture = createDirtTexture(widthTiles, heightTiles, "haven");
+  let dirtTextures = createDirtTextures(
+    widthTiles,
+    heightTiles,
+    "haven",
+    havenPathTiles(),
+    havenStainTiles(),
+    havenMainRoadTiles(),
+    havenPenFloorTiles(),
+    havenPondWaterTiles(),
+    havenPondShoreTiles(),
+    havenGroveTiles(),
+  );
   const terrainGeo = new THREE.PlaneGeometry(
     widthTiles * tileSize,
     heightTiles * tileSize,
   );
-  const terrainMat = flatStandard(0xffffff, { map: dirtTexture });
+  const terrainMat = flatStandard(0xffffff, {
+    map: dirtTextures.albedo,
+    roughnessMap: dirtTextures.roughness,
+    bumpMap: dirtTextures.roughness,
+    bumpScale: 0.035,
+    roughness: 1,
+    flatShading: false,
+  });
   const terrain = new THREE.Mesh(terrainGeo, terrainMat);
   terrain.rotation.x = -Math.PI / 2;
   terrain.receiveShadow = true;
@@ -376,10 +422,27 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     const sky = mood === "rustyard" ? RUSTYARD_SKY : HAVEN_SKY;
     renderer.setClearColor(sky, 1);
     scene.background = new THREE.Color(sky);
-    scene.fog = new THREE.FogExp2(sky, mood === "rustyard" ? 0.038 : 0.028);
-    dirtTexture.dispose();
-    dirtTexture = createDirtTexture(widthTiles, heightTiles, mood);
-    terrainMat.map = dirtTexture;
+    scene.fog = new THREE.FogExp2(
+      mood === "rustyard" ? sky : HAVEN_FOG,
+      mood === "rustyard" ? 0.04 : HAVEN_FOG_DENSITY,
+    );
+    dirtTextures.albedo.dispose();
+    dirtTextures.roughness.dispose();
+    dirtTextures = createDirtTextures(
+      widthTiles,
+      heightTiles,
+      mood,
+      mood === "haven" ? havenPathTiles() : [{ x: 1, z: 16 }, { x: 2, z: 16 }],
+      mood === "haven" ? havenStainTiles() : [],
+      mood === "haven" ? havenMainRoadTiles() : [],
+      mood === "haven" ? havenPenFloorTiles() : [],
+      mood === "haven" ? havenPondWaterTiles() : [],
+      mood === "haven" ? havenPondShoreTiles() : [],
+      mood === "haven" ? havenGroveTiles() : [],
+    );
+    terrainMat.map = dirtTextures.albedo;
+    terrainMat.roughnessMap = dirtTextures.roughness;
+    terrainMat.bumpMap = dirtTextures.roughness;
     terrainMat.needsUpdate = true;
   }
 
@@ -397,29 +460,98 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
   const scenery = new THREE.Group();
   scene.add(scenery);
   const sceneryRoots: THREE.Group[] = [];
+  const contactShadows = new THREE.Group();
+  scene.add(contactShadows);
+  const sceneryShadows: THREE.Mesh[] = [];
+  const pulseLights: Array<{ light: THREE.PointLight; base: number; phase: number }> =
+    [];
+  let folk: HavenFolkHandle | null = null;
+  const atmosphere = createHavenAtmosphere(
+    widthTiles * tileSize,
+    heightTiles * tileSize,
+  );
+  scene.add(atmosphere.group);
+
+  function collectPulseLights(root: THREE.Object3D): void {
+    root.traverse((object) => {
+      if (object instanceof THREE.PointLight && object.userData.pulseLight) {
+        pulseLights.push({
+          light: object,
+          base: object.intensity,
+          phase: pulseLights.length * 0.73,
+        });
+      }
+    });
+  }
+
+  function placeContactShadow(
+    x: number,
+    z: number,
+    kind: string | undefined,
+  ): THREE.Mesh {
+    const shadow = createContactShadow(contactShadowRadiusForKind(kind));
+    shadow.position.x = x;
+    shadow.position.z = z;
+    contactShadows.add(shadow);
+    return shadow;
+  }
 
   function placeProp(root: THREE.Group, tile: TileCoord, yaw = 0): void {
     const world = tileToWorld(tile);
-    root.position.set(world.x, 0, world.z);
+    const footprintOffset = root.userData.building ? 0.5 : 0;
+    root.position.set(world.x + footprintOffset, 0, world.z + footprintOffset);
     root.rotation.y = yaw;
     scenery.add(root);
     sceneryRoots.push(root);
     const havenKind = root.userData.havenKind as string | undefined;
-    if (havenKind && havenKind !== "path" && havenKind !== "alley") {
+    if (
+      havenKind &&
+      havenKind !== "path" &&
+      havenKind !== "alley" &&
+      havenKind !== "plate" &&
+      havenKind !== "plank" &&
+      havenKind !== "water"
+    ) {
+      sceneryShadows.push(
+        placeContactShadow(
+          world.x + footprintOffset,
+          world.z + footprintOffset,
+          havenKind,
+        ),
+      );
+      collectPulseLights(root);
+      if (havenKind === "fire") {
+        atmosphere.addFire(world.x, world.z);
+      }
       void swapWithHavenGateOverride(root, havenKind);
+    } else if (!havenKind) {
+      sceneryShadows.push(placeContactShadow(world.x, world.z, "barrel"));
     }
   }
 
   function clearScenery(): void {
+    if (folk) {
+      scene.remove(folk.group);
+      folk.dispose();
+      folk = null;
+    }
     for (const root of sceneryRoots) {
       scenery.remove(root);
       disposeObject3D(root);
     }
     sceneryRoots.length = 0;
+    for (const shadow of sceneryShadows) {
+      contactShadows.remove(shadow);
+    }
+    sceneryShadows.length = 0;
+    pulseLights.length = 0;
+    atmosphere.clearFires();
   }
 
   function dressHaven(): void {
     placeHavenScenery(placeProp);
+    folk = createHavenFolk(tileToWorld, contactShadows);
+    scene.add(folk.group);
   }
 
   function dressRustyard(): void {
@@ -463,6 +595,7 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
   function disposeMarkerView(view: MarkerView): void {
     scene.remove(view.root);
     scene.remove(view.label);
+    contactShadows.remove(view.contactShadow);
     if (view.hpBar) {
       scene.remove(view.hpBar);
       disposeSpriteMaps(view.hpBar);
@@ -544,6 +677,12 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       mesh.userData.markerId = marker.id;
     }
     scene.add(placeholder.root);
+    const contactShadow = placeContactShadow(
+      world.x + offsetX,
+      world.z,
+      placeholderKindForMarker(marker),
+    );
+    collectPulseLights(placeholder.root);
 
     const label = createLabelSprite(marker.label);
     label.position.set(world.x + offsetX, placeholder.labelHeight, world.z);
@@ -557,6 +696,7 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       pickMeshes: placeholder.pickMeshes,
       materials: placeholder.materials,
       label,
+      contactShadow,
       markerVisible: true,
       hpBar: null,
       hp: null,
@@ -579,6 +719,8 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     }
   });
   scene.add(playerRoot);
+  const startShadowAt = tileToWorld(startTile);
+  const playerShadow = placeContactShadow(startShadowAt.x, startShadowAt.z, "player");
   void swapWithHavenGateOverride(playerRoot, "player");
   let lastEquipmentKey = "";
   let playerHpBar: THREE.Sprite | null = null;
@@ -617,8 +759,8 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
     targetX: startWorld.x,
     targetZ: startWorld.z,
     yaw: Math.PI / 4,
-    pitch: 0.95,
-    distance: 22,
+    pitch: 0.62,
+    distance: 11,
   };
   let followCamera = true;
   let followPaused = false;
@@ -668,6 +810,8 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
   function placePlayerMesh(): void {
     playerRoot.position.set(playerVisual.x, 0, playerVisual.z);
     playerRoot.rotation.y = playerYaw;
+    playerShadow.position.x = playerVisual.x;
+    playerShadow.position.z = playerVisual.z;
     if (playerHpBar) {
       playerHpBar.position.set(playerVisual.x, 2.05, playerVisual.z);
     }
@@ -1197,10 +1341,41 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       const rig = humanoidRigFrom(view.root);
       if (rig && view.root.children.some((child) => child.visible)) {
         tickHumanoid(rig, now);
+        const dx = playerTile.x - view.tile.x;
+        const dz = playerTile.z - view.tile.z;
+        const near = Math.max(Math.abs(dx), Math.abs(dz)) <= 3;
+        if (near && (dx !== 0 || dz !== 0)) {
+          const look = Math.atan2(dx, dz);
+          view.root.rotation.y = THREE.MathUtils.lerp(view.root.rotation.y, look, 0.16);
+          rig.head.rotation.y = THREE.MathUtils.clamp(
+            look - view.root.rotation.y,
+            -0.65,
+            0.65,
+          );
+        } else {
+          rig.head.rotation.y = Math.sin(now * 0.0012 + view.tile.x) * 0.1;
+        }
+      } else if (
+        view.root.userData.quadrupedIdle &&
+        view.root.visible &&
+        view.root.children.some((child) => child.visible)
+      ) {
+        const phase = now * 0.0024 + view.tile.x * 0.7 + view.tile.z * 0.35;
+        view.root.position.y = Math.sin(phase) * 0.018;
+        view.root.rotation.y = Math.sin(phase * 0.55) * 0.12;
+        view.root.rotation.z = Math.sin(phase * 0.8) * 0.03;
       }
     }
+    folk?.tick(now, playerTile);
     applyCamera();
     updateLabelVisibility();
+    for (const entry of pulseLights) {
+      const wave = 0.86 + Math.sin(now * 0.0042 + entry.phase) * 0.14;
+      entry.light.intensity = entry.base * wave;
+    }
+    tickSwayingDetails(scenery, now);
+    tickHavenWater(scenery, now);
+    atmosphere.tick(now);
     renderer.render(scene, camera);
     frame = window.requestAnimationFrame(renderLoop);
   }
@@ -1249,6 +1424,7 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       }
       view.markerVisible = visible;
       view.root.visible = visible;
+      view.contactShadow.visible = visible;
       setLabelShown(view, visible);
       refreshHpBar(view);
     },
@@ -1351,12 +1527,18 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
       pickMat.dispose();
       terrainGeo.dispose();
       terrainMat.dispose();
-      dirtTexture.dispose();
+      dirtTextures.albedo.dispose();
+      dirtTextures.roughness.dispose();
       highlightGeo.dispose();
       hoverMat.dispose();
       destMat.dispose();
       markerHoverMat.dispose();
       disposeObject3D(playerRoot);
+      if (folk) {
+        scene.remove(folk.group);
+        folk.dispose();
+        folk = null;
+      }
       for (const root of sceneryRoots) {
         disposeObject3D(root);
       }
@@ -1373,6 +1555,9 @@ export function createGridScene(options: GridSceneOptions): GridSceneHandle {
           disposeSpriteMaps(view.hpBar);
         }
       }
+      contactShadows.remove(playerShadow);
+      disposeContactShadowResources();
+      atmosphere.dispose();
       renderer.dispose();
     },
   };

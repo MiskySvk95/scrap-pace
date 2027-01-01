@@ -36,6 +36,8 @@ import {
   isInInteractRange,
   nearestApproachTile,
   nearestTileInWeaponRange,
+  nearestWalkableTile,
+  nextPathStep,
   tilesEqual,
   type TileCoord,
 } from "./core/movement.ts";
@@ -51,6 +53,7 @@ import {
   getZone,
   type ZoneId,
 } from "./core/zones.ts";
+import { havenBlockedTileKeys } from "./render/havenScenery.ts";
 import {
   addToInventory,
   createEmptyInventory,
@@ -211,6 +214,11 @@ let destination: TileCoord | null = null;
 let pendingMarkerId: string | null = null;
 let pendingTargetId: string | null = null;
 let lastPlayerTile: TileCoord = { ...HAVEN_GATE_RESPAWN_TILE };
+const havenBlocked = havenBlockedTileKeys();
+
+function zoneBlockedTiles(): ReadonlySet<string> | undefined {
+  return currentZoneId === "haven_gate" ? havenBlocked : undefined;
+}
 
 function refreshOwned(): void {
   uiState.ownedItemIds.clear();
@@ -807,7 +815,10 @@ const combatHud = createCombatHud(
   },
 );
 
-const skillsPanel = createSkillsPanel(skillsRoot, () => combat.playerXp);
+const skillsPanel = createSkillsPanel(skillsRoot, () => ({
+  combatXp: combat.playerXp,
+  contractingXp: contracting.xp,
+}));
 const gameLog = createGameLog(logRoot);
 const statusOrbs = createStatusOrbs(orbsRoot, () => ({
   combat,
@@ -826,7 +837,10 @@ const engine = new TickEngine({
     if (combat.playerDown) {
       handleDeathIfNeeded();
     } else {
-      const step = advanceTowardDestination(player, destination, bounds);
+      const step =
+        currentZoneId === "haven_gate"
+          ? nextPathStep(player, destination, bounds, havenBlocked)
+          : advanceTowardDestination(player, destination, bounds);
       player = step.position;
       destination = step.destination;
       scene.setPlayerTile(player);
@@ -903,7 +917,10 @@ const scene = createGridScene({
     if (combat.targetId) {
       disengage(combat);
     }
-    destination = tile;
+    destination =
+      currentZoneId === "haven_gate"
+        ? (nearestWalkableTile(player, tile, bounds, havenBlocked) ?? tile)
+        : tile;
     scene.setDestination(destination);
   },
   onMarkerClick: (markerId) => {
@@ -934,6 +951,7 @@ const scene = createGridScene({
         tile,
         combatRange(),
         bounds,
+        zoneBlockedTiles(),
       );
       scene.setDestination(destination);
       drawer.setStatus(`Closing in on ${marker.label}...`);
@@ -957,7 +975,7 @@ const scene = createGridScene({
     }
     const approach = standOnTile
       ? marker.tile
-      : nearestApproachTile(player, marker.tile, bounds);
+      : nearestApproachTile(player, marker.tile, bounds, zoneBlockedTiles());
     pendingMarkerId = markerId;
     destination = approach;
     scene.setDestination(destination);

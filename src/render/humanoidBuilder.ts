@@ -2,7 +2,11 @@ import * as THREE from "three";
 import { beltPackGrantsCapacity } from "../core/slots.ts";
 import { TICK_MS } from "../core/ticks.ts";
 import type { EquipmentMap, ItemCatalog, WeaponClass } from "../core/types.ts";
-import { flatStandard, isFlatShadedMaterial } from "./materials.ts";
+import {
+  isFlatShadedMaterial,
+  paintedStandard,
+  type SurfaceKind,
+} from "./materials.ts";
 
 export type HumanoidMotion = "idle" | "walk" | "attack";
 export type HumanoidOutfit = "mara" | "holt" | "iri" | "sable";
@@ -46,8 +50,26 @@ export interface HumanoidEquipmentVisual {
   offHand: boolean;
 }
 
-function lambert(color: number): THREE.MeshStandardMaterial {
-  return flatStandard(color);
+function clothMat(
+  color: number,
+  surface: SurfaceKind = "cloth",
+): THREE.MeshStandardMaterial {
+  return paintedStandard(color, surface, {
+    flatShading: false,
+    roughness: 0.96,
+    metalness: surface === "rust" ? 0.1 : 0.05,
+  });
+}
+
+function hardMat(
+  color: number,
+  surface: SurfaceKind = "metal",
+): THREE.MeshStandardMaterial {
+  return paintedStandard(color, surface, {
+    flatShading: true,
+    roughness: surface === "metal" ? 0.78 : 0.9,
+    metalness: surface === "metal" ? 0.22 : surface === "rust" ? 0.14 : 0.06,
+  });
 }
 
 function addMesh(
@@ -56,11 +78,15 @@ function addMesh(
   material: THREE.Material,
   position: [number, number, number],
   rotation?: [number, number, number],
+  scale?: [number, number, number],
 ): THREE.Mesh {
   const mesh = new THREE.Mesh(geometry, material);
   mesh.position.set(...position);
   if (rotation) {
     mesh.rotation.set(...rotation);
+  }
+  if (scale) {
+    mesh.scale.set(...scale);
   }
   mesh.castShadow = true;
   mesh.receiveShadow = true;
@@ -111,6 +137,16 @@ function clearSocket(socket: THREE.Group): void {
   }
 }
 
+function lathe(
+  points: Array<[number, number]>,
+  segments = 8,
+): THREE.LatheGeometry {
+  return new THREE.LatheGeometry(
+    points.map(([x, y]) => new THREE.Vector2(x, y)),
+    segments,
+  );
+}
+
 export function readHumanoidEquipmentVisual(
   equipment: EquipmentMap,
   catalog: ItemCatalog,
@@ -144,62 +180,210 @@ export function readHumanoidEquipmentVisual(
 }
 
 function attachWeapon(socket: THREE.Group, weaponClass: WeaponClass, twoHanded: boolean): void {
-  const wood = lambert(0x7a5a38);
-  const iron = lambert(0x6a6a68);
-  const rust = lambert(0x8a4a32);
+  const wood = hardMat(0x7a5a38, "wood");
+  const iron = hardMat(0x6a6a68, "metal");
+  const rust = hardMat(0x8a4a32, "rust");
   if (weaponClass === "bow") {
-    addMesh(socket, new THREE.BoxGeometry(0.04, 0.62, 0.04), wood, [0.02, -0.08, 0.08]);
-    addMesh(socket, new THREE.BoxGeometry(0.03, 0.5, 0.02), iron, [0.02, -0.08, 0.12]);
+    addMesh(socket, new THREE.CylinderGeometry(0.016, 0.02, 0.62, 6), wood, [0.02, -0.08, 0.08]);
+    addMesh(socket, new THREE.CylinderGeometry(0.008, 0.008, 0.5, 5), iron, [0.02, -0.08, 0.12]);
     return;
   }
   if (weaponClass === "crossbow") {
-    addMesh(socket, new THREE.BoxGeometry(0.08, 0.08, 0.42), wood, [0.02, -0.04, 0.16]);
-    addMesh(socket, new THREE.BoxGeometry(0.36, 0.04, 0.04), iron, [0.02, -0.02, 0.28]);
+    addMesh(socket, new THREE.CylinderGeometry(0.028, 0.034, 0.42, 6), wood, [0.02, -0.04, 0.16], [Math.PI / 2, 0, 0]);
+    addMesh(socket, new THREE.BoxGeometry(0.36, 0.035, 0.035), iron, [0.02, -0.02, 0.28]);
     return;
   }
   if (weaponClass === "javelin") {
-    addMesh(socket, new THREE.CylinderGeometry(0.018, 0.018, 0.72, 6), wood, [0.02, -0.02, 0.22], [Math.PI / 2, 0, 0]);
+    addMesh(socket, new THREE.CylinderGeometry(0.016, 0.02, 0.72, 6), wood, [0.02, -0.02, 0.22], [Math.PI / 2, 0, 0]);
     addMesh(socket, new THREE.ConeGeometry(0.03, 0.1, 5), iron, [0.02, -0.02, 0.58], [Math.PI / 2, 0, 0]);
     return;
   }
   if (weaponClass === "thrown") {
-    addMesh(socket, new THREE.BoxGeometry(0.04, 0.04, 0.22), iron, [0.02, -0.04, 0.12]);
+    addMesh(socket, new THREE.CylinderGeometry(0.018, 0.022, 0.22, 5), iron, [0.02, -0.04, 0.12], [Math.PI / 2, 0, 0]);
     return;
   }
   addMesh(
     socket,
-    new THREE.BoxGeometry(twoHanded ? 0.07 : 0.05, twoHanded ? 0.07 : 0.05, 0.42),
+    new THREE.CylinderGeometry(
+      twoHanded ? 0.028 : 0.022,
+      twoHanded ? 0.034 : 0.028,
+      0.42,
+      6,
+    ),
     rust,
     [0.02, -0.06, 0.16],
+    [Math.PI / 2, 0, 0],
   );
+  addMesh(
+    socket,
+    new THREE.CylinderGeometry(0.03, 0.03, 0.08, 6),
+    clothMat(0x6a5340, "cloth"),
+    [0.02, -0.06, 0.02],
+    [Math.PI / 2, 0, 0],
+  );
+}
+
+function dressArm(
+  arm: THREE.Group,
+  cloth: THREE.Material,
+  skin: THREE.Material,
+): void {
+  addMesh(arm, new THREE.SphereGeometry(0.058, 7, 5), cloth, [0, 0.01, 0]);
+  addMesh(arm, new THREE.CylinderGeometry(0.05, 0.042, 0.16, 7), cloth, [0, -0.09, 0]);
+  addMesh(arm, new THREE.SphereGeometry(0.042, 6, 5), cloth, [0, -0.18, 0]);
+  addMesh(arm, new THREE.CylinderGeometry(0.04, 0.034, 0.13, 7), cloth, [0, -0.255, 0]);
+  addMesh(arm, new THREE.SphereGeometry(0.036, 6, 5), skin, [0, -0.335, 0.012], undefined, [1, 0.85, 1.15]);
+}
+
+function dressLeg(
+  leg: THREE.Group,
+  pants: THREE.Material,
+  boot: THREE.Material,
+  wear: THREE.Material,
+): void {
+  addMesh(leg, new THREE.SphereGeometry(0.062, 7, 5), pants, [0, 0.01, 0]);
+  addMesh(leg, new THREE.CylinderGeometry(0.062, 0.05, 0.2, 7), pants, [0, -0.11, 0]);
+  addMesh(leg, new THREE.SphereGeometry(0.048, 6, 5), wear, [0, -0.22, 0.01]);
+  addMesh(leg, new THREE.CylinderGeometry(0.046, 0.04, 0.16, 7), pants, [0, -0.31, 0]);
+  addMesh(leg, new THREE.CylinderGeometry(0.05, 0.058, 0.08, 7), boot, [0, -0.42, 0.02]);
+  addMesh(leg, new THREE.SphereGeometry(0.05, 6, 4), boot, [0, -0.45, 0.05], undefined, [1, 0.55, 1.25]);
+}
+
+function dressHead(
+  head: THREE.Group,
+  skin: THREE.Material,
+  accent: THREE.Material,
+  cloth: THREE.Material,
+  options?: { hood?: boolean; outfit?: HumanoidOutfit },
+): void {
+  addMesh(head, new THREE.SphereGeometry(0.125, 8, 6), skin, [0, 0.03, 0], undefined, [1, 1.08, 0.96]);
+  addMesh(head, new THREE.SphereGeometry(0.038, 6, 4), skin, [0, 0.01, 0.11], undefined, [0.7, 0.55, 0.9]);
+
+  if (options?.hood || options?.outfit === "iri" || options?.outfit === "sable") {
+    addMesh(
+      head,
+      new THREE.SphereGeometry(0.155, 8, 6),
+      accent,
+      [0, 0.05, -0.01],
+      undefined,
+      [1.05, 1.02, 1.12],
+    );
+    addMesh(head, new THREE.ConeGeometry(0.12, 0.16, 6), accent, [0, 0.18, -0.04], [0.25, 0, 0]);
+    return;
+  }
+
+  if (options?.outfit === "mara") {
+    addMesh(
+      head,
+      new THREE.SphereGeometry(0.138, 8, 5),
+      cloth,
+      [0, 0.07, -0.01],
+      undefined,
+      [1.08, 0.72, 1.05],
+    );
+    addMesh(head, new THREE.CylinderGeometry(0.14, 0.15, 0.05, 8), accent, [0, 0.02, 0]);
+    return;
+  }
+
+  if (options?.outfit === "holt") {
+    addMesh(
+      head,
+      new THREE.SphereGeometry(0.132, 8, 5),
+      clothMat(0x3f3830, "cloth"),
+      [0, 0.08, -0.01],
+      undefined,
+      [1.02, 0.55, 1.02],
+    );
+    addMesh(head, hardPlate(0.2, 0.04, 0.16), hardMat(0x6a6a68, "metal"), [0, 0.12, 0.02]);
+    return;
+  }
+
+  addMesh(
+    head,
+    new THREE.SphereGeometry(0.128, 7, 5),
+    clothMat(0x3a322c, "cloth"),
+    [0, 0.08, -0.02],
+    undefined,
+    [1.02, 0.62, 1.04],
+  );
+}
+
+function hardPlate(width: number, height: number, depth: number): THREE.BoxGeometry {
+  return new THREE.BoxGeometry(width, height, depth);
 }
 
 function dressOutfit(
   outfit: HumanoidOutfit,
   torso: THREE.Group,
-  head: THREE.Group,
   palette: HumanoidPalette,
 ): void {
-  const cloth = lambert(palette.cloth);
-  const accent = lambert(palette.accent);
+  const cloth = clothMat(palette.cloth);
+  const accent = clothMat(palette.accent);
   if (outfit === "mara") {
-    addMesh(torso, new THREE.BoxGeometry(0.3, 0.28, 0.06), accent, [0, -0.08, 0.12]);
-    addMesh(head, new THREE.BoxGeometry(0.28, 0.08, 0.22), cloth, [0, 0.12, 0]);
+    addMesh(
+      torso,
+      lathe(
+        [
+          [0.2, 0.16],
+          [0.24, 0.08],
+          [0.22, -0.04],
+          [0.18, -0.16],
+        ],
+        8,
+      ),
+      accent,
+      [0, 0, 0],
+    );
+    addMesh(torso, new THREE.CylinderGeometry(0.17, 0.19, 0.08, 8), cloth, [0, -0.18, 0]);
     return;
   }
   if (outfit === "holt") {
-    addMesh(torso, new THREE.BoxGeometry(0.32, 0.34, 0.08), lambert(0x6a4a30), [0, -0.04, 0.12]);
-    addMesh(torso, new THREE.BoxGeometry(0.38, 0.08, 0.22), accent, [0, 0.16, 0]);
+    addMesh(
+      torso,
+      lathe(
+        [
+          [0.15, 0.08],
+          [0.17, -0.02],
+          [0.16, -0.2],
+          [0.14, -0.28],
+        ],
+        8,
+      ),
+      clothMat(0x6a4a30, "cloth"),
+      [0, 0, 0.02],
+    );
+    addMesh(torso, hardPlate(0.18, 0.1, 0.04), hardMat(palette.accent, "metal"), [0, 0.1, 0.12]);
+    addMesh(torso, new THREE.CylinderGeometry(0.2, 0.18, 0.06, 8), accent, [0, 0.16, 0]);
     return;
   }
   if (outfit === "iri") {
-    addMesh(torso, new THREE.BoxGeometry(0.08, 0.36, 0.18), accent, [-0.2, -0.02, 0]);
-    addMesh(torso, new THREE.BoxGeometry(0.08, 0.36, 0.18), accent, [0.2, -0.02, 0]);
-    addMesh(head, new THREE.BoxGeometry(0.2, 0.08, 0.16), lambert(0x8fd0c8), [0, 0.02, 0.08]);
+    addMesh(torso, new THREE.CapsuleGeometry(0.055, 0.16, 3, 6), accent, [-0.18, -0.02, 0.02], [0, 0, 0.2]);
+    addMesh(
+      torso,
+      new THREE.SphereGeometry(0.08, 7, 5),
+      clothMat(0x3f5a52, "cloth"),
+      [0.16, -0.12, 0.08],
+      undefined,
+      [1.1, 0.85, 0.8],
+    );
+    addMesh(torso, new THREE.CylinderGeometry(0.035, 0.04, 0.08, 7), hardMat(0x8fd0c8, "metal"), [0.16, -0.04, 0.1]);
     return;
   }
-  addMesh(torso, new THREE.BoxGeometry(0.36, 0.22, 0.22), cloth, [0, -0.18, 0]);
-  addMesh(head, new THREE.BoxGeometry(0.26, 0.08, 0.24), accent, [0, 0.12, 0]);
+  addMesh(
+    torso,
+    lathe(
+      [
+        [0.18, 0.14],
+        [0.2, 0.02],
+        [0.19, -0.16],
+        [0.17, -0.32],
+      ],
+      8,
+    ),
+    cloth,
+    [0, -0.04, 0],
+  );
+  addMesh(torso, new THREE.CylinderGeometry(0.16, 0.18, 0.1, 8), accent, [0, -0.28, 0]);
 }
 
 export function createArticulatedHumanoid(
@@ -208,36 +392,51 @@ export function createArticulatedHumanoid(
 ): HumanoidRig {
   const root = new THREE.Group();
   root.name = "humanoid";
-  const cloth = lambert(palette.cloth);
-  const skin = lambert(palette.skin);
-  const accent = lambert(palette.accent);
-  const pants = lambert(palette.pants ?? palette.cloth);
+  const cloth = clothMat(palette.cloth, "cloth");
+  const skin = clothMat(palette.skin, "paint");
+  const accent = clothMat(palette.accent, "cloth");
+  const pants = clothMat(palette.pants ?? palette.cloth, "cloth");
+  const wear = clothMat(0x5a4a38, "cloth");
+  const boot = clothMat(0x3f3830, "paint");
 
-  const leftLeg = namedGroup("leftLeg", [-0.09, 0.42, 0]);
-  const rightLeg = namedGroup("rightLeg", [0.09, 0.42, 0]);
-  addMesh(leftLeg, new THREE.BoxGeometry(0.12, 0.42, 0.14), pants, [0, -0.21, 0]);
-  addMesh(rightLeg, new THREE.BoxGeometry(0.12, 0.42, 0.14), pants, [0, -0.21, 0]);
+  const leftLeg = namedGroup("leftLeg", [-0.085, 0.48, 0]);
+  const rightLeg = namedGroup("rightLeg", [0.085, 0.48, 0]);
+  dressLeg(leftLeg, pants, boot, wear);
+  dressLeg(rightLeg, pants, boot, wear);
 
   const torso = namedGroup("torso", [0, 0.7, options?.hunched ? 0.04 : 0]);
   if (options?.hunched) {
     torso.rotation.x = 0.28;
   }
-  addMesh(torso, new THREE.BoxGeometry(0.34, 0.4, 0.2), cloth, [0, 0, 0]);
+  addMesh(
+    torso,
+    lathe(
+      [
+        [0.1, 0.2],
+        [0.17, 0.14],
+        [0.175, 0.04],
+        [0.145, -0.08],
+        [0.125, -0.18],
+        [0.14, -0.22],
+      ],
+      8,
+    ),
+    cloth,
+    [0, 0, 0],
+  );
+  addMesh(torso, new THREE.CylinderGeometry(0.15, 0.16, 0.05, 8), wear, [0, -0.16, 0]);
+  addMesh(torso, new THREE.SphereGeometry(0.07, 7, 5), cloth, [-0.16, 0.14, 0], undefined, [1.15, 0.8, 0.9]);
+  addMesh(torso, new THREE.SphereGeometry(0.07, 7, 5), cloth, [0.16, 0.14, 0], undefined, [1.15, 0.8, 0.9]);
 
-  const leftArm = namedGroup("leftArm", [-0.24, 0.14, 0.02]);
-  const rightArm = namedGroup("rightArm", [0.24, 0.14, 0.02]);
-  addMesh(leftArm, new THREE.BoxGeometry(0.1, 0.36, 0.1), cloth, [0, -0.16, 0]);
-  addMesh(rightArm, new THREE.BoxGeometry(0.1, 0.36, 0.1), cloth, [0, -0.16, 0]);
+  const leftArm = namedGroup("leftArm", [-0.23, 0.14, 0.02]);
+  const rightArm = namedGroup("rightArm", [0.23, 0.14, 0.02]);
+  dressArm(leftArm, cloth, skin);
+  dressArm(rightArm, cloth, skin);
 
   const head = namedGroup("head", [0, 0.3, 0]);
-  if (options?.hood) {
-    addMesh(head, new THREE.SphereGeometry(0.16, 7, 5), accent, [0, 0.02, 0.02]);
-    addMesh(head, new THREE.ConeGeometry(0.18, 0.22, 6), accent, [0, 0.14, -0.02]);
-  } else {
-    addMesh(head, new THREE.SphereGeometry(0.13, 7, 5), skin, [0, 0.02, 0]);
-  }
+  dressHead(head, skin, accent, cloth, options);
   if (options?.outfit) {
-    dressOutfit(options.outfit, torso, head, palette);
+    dressOutfit(options.outfit, torso, palette);
   }
 
   const sockets = {
@@ -286,39 +485,98 @@ export function applyHumanoidEquipment(
   }
 
   if (visual.headMask) {
-    const mask = lambert(0x5a6a58);
-    const lens = lambert(0x8fd0c8);
-    addMesh(rig.sockets.head, new THREE.BoxGeometry(0.22, 0.16, 0.18), mask, [0, 0.02, 0.06]);
-    addMesh(rig.sockets.head, new THREE.BoxGeometry(0.16, 0.06, 0.04), lens, [0, 0.04, 0.16]);
+    const mask = clothMat(0x5a6a58, "cloth");
+    const lens = hardMat(0x8fd0c8, "metal");
+    const wornPaint = clothMat(0x8a7a52, "dirt");
+    addMesh(
+      rig.sockets.head,
+      new THREE.SphereGeometry(0.11, 8, 6),
+      mask,
+      [0, 0.0, 0.07],
+      undefined,
+      [1.05, 0.82, 0.9],
+    );
+    addMesh(rig.sockets.head, new THREE.CylinderGeometry(0.038, 0.038, 0.03, 8), lens, [-0.04, 0.03, 0.16], [Math.PI / 2, 0, 0]);
+    addMesh(rig.sockets.head, new THREE.CylinderGeometry(0.038, 0.038, 0.03, 8), lens, [0.04, 0.03, 0.16], [Math.PI / 2, 0, 0]);
+    addMesh(rig.sockets.head, new THREE.SphereGeometry(0.028, 6, 4), wornPaint, [0.07, -0.03, 0.14]);
+    addMesh(
+      rig.sockets.head,
+      new THREE.CylinderGeometry(0.028, 0.032, 0.08, 7),
+      hardMat(0x6a6a62, "metal"),
+      [0.09, -0.04, 0.08],
+      [0.4, 0, 0.8],
+    );
   }
   if (visual.neckFilter) {
     addMesh(
       rig.sockets.neck,
-      new THREE.CylinderGeometry(0.045, 0.045, 0.1, 7),
-      lambert(0x8a8478),
-      [0, 0, 0.02],
+      new THREE.CylinderGeometry(0.038, 0.042, 0.12, 8),
+      hardMat(0x8a8478, "metal"),
+      [0, -0.02, 0.04],
       [Math.PI / 2, 0, 0],
+    );
+    addMesh(
+      rig.sockets.neck,
+      new THREE.CylinderGeometry(0.012, 0.012, 0.1, 6),
+      clothMat(0x3f3830, "cloth"),
+      [0.04, 0.04, 0.02],
+      [0.6, 0, 0.4],
     );
   }
   if (visual.back === "quiver") {
     addMesh(
       rig.sockets.back,
-      new THREE.CylinderGeometry(0.04, 0.045, 0.38, 6),
-      lambert(0x8a7048),
+      new THREE.CylinderGeometry(0.038, 0.046, 0.38, 7),
+      clothMat(0x8a7048, "cloth"),
       [0.08, 0.04, -0.02],
     );
-    addMesh(rig.sockets.back, new THREE.BoxGeometry(0.04, 0.16, 0.04), lambert(0x6a5340), [0.08, 0.26, -0.02]);
+    addMesh(rig.sockets.back, new THREE.CylinderGeometry(0.016, 0.016, 0.16, 5), clothMat(0x6a5340, "wood"), [0.08, 0.26, -0.02]);
   } else if (visual.back === "pack") {
-    addMesh(rig.sockets.back, new THREE.BoxGeometry(0.24, 0.28, 0.12), lambert(0x6a5340), [0, 0.02, -0.04]);
+    addMesh(
+      rig.sockets.back,
+      new THREE.SphereGeometry(0.13, 7, 5),
+      clothMat(0x6a5340, "cloth"),
+      [0, 0.02, -0.05],
+      undefined,
+      [1.05, 1.15, 0.7],
+    );
+    addMesh(
+      rig.sockets.back,
+      new THREE.SphereGeometry(0.09, 6, 4),
+      clothMat(0x8a7a52, "dirt"),
+      [0, 0.12, -0.05],
+      undefined,
+      [1.05, 0.45, 0.75],
+    );
+    addMesh(rig.sockets.back, new THREE.CapsuleGeometry(0.018, 0.16, 3, 6), clothMat(0x5a4634, "cloth"), [0.08, 0.02, -0.04]);
   }
   if (visual.beltPack) {
-    addMesh(rig.sockets.belt, new THREE.BoxGeometry(0.12, 0.1, 0.08), lambert(0x7a5a38), [0, 0, 0]);
+    addMesh(
+      rig.sockets.belt,
+      new THREE.SphereGeometry(0.06, 6, 5),
+      clothMat(0x7a5a38, "cloth"),
+      [0, 0, 0],
+      undefined,
+      [1.15, 0.9, 0.8],
+    );
   }
   if (visual.mainHand) {
     attachWeapon(rig.sockets.mainHand, visual.mainHand, visual.twoHanded);
   }
   if (visual.offHand) {
-    addMesh(rig.sockets.offHand, new THREE.BoxGeometry(0.16, 0.2, 0.04), lambert(0x8a8478), [0, -0.02, 0.04]);
+    addMesh(
+      rig.sockets.offHand,
+      hardPlate(0.16, 0.2, 0.035),
+      hardMat(0x8a8478, "rust"),
+      [0, -0.02, 0.04],
+    );
+    addMesh(
+      rig.sockets.offHand,
+      new THREE.CylinderGeometry(0.03, 0.03, 0.04, 6),
+      hardMat(0x4a4038, "metal"),
+      [0, -0.02, 0.06],
+      [Math.PI / 2, 0, 0],
+    );
   }
 
   const collected = collectRig(rig.root);
@@ -337,8 +595,12 @@ export function setHumanoidMotion(
   }
 }
 
-export function tickHumanoid(rig: HumanoidRig, now: number): void {
-  const phase = (now % TICK_MS) / TICK_MS;
+export function tickHumanoid(
+  rig: HumanoidRig,
+  now: number,
+  phaseOffset = 0,
+): void {
+  const phase = ((now + phaseOffset) % TICK_MS) / TICK_MS;
   const wave = Math.sin(phase * Math.PI * 2);
   const attacking =
     rig.motion === "attack" &&

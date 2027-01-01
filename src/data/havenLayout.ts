@@ -49,8 +49,8 @@ export const HAVEN_GATE_DISTRICTS: readonly HavenDistrict[] = [
 
 export function havenPrimaryRoadTiles(): TileCoord[] {
   const tiles: TileCoord[] = [];
-  addSegment(tiles, { x: 12, z: 16 }, { x: 30, z: 16 });
-  addSegment(tiles, { x: 16, z: 10 }, { x: 16, z: 20 });
+  addSegment(tiles, { x: 8, z: 16 }, { x: 30, z: 16 });
+  addSegment(tiles, { x: 16, z: 9 }, { x: 16, z: 21 });
   return uniqueTiles(tiles);
 }
 
@@ -65,6 +65,18 @@ export function havenAlleyTiles(): TileCoord[] {
   addSegment(tiles, { x: 14, z: 15 }, { x: 14, z: 17 });
   addSegment(tiles, { x: 16, z: 12 }, { x: 16, z: 16 });
   addSegment(tiles, { x: 28, z: 16 }, { x: 30, z: 16 });
+  addSegment(tiles, { x: 5, z: 4 }, { x: 5, z: 12 });
+  addSegment(tiles, { x: 5, z: 12 }, { x: 8, z: 12 });
+  addSegment(tiles, { x: 8, z: 12 }, { x: 8, z: 16 });
+  addSegment(tiles, { x: 10, z: 5 }, { x: 10, z: 8 });
+  addSegment(tiles, { x: 10, z: 8 }, { x: 16, z: 8 });
+  addSegment(tiles, { x: 25, z: 4 }, { x: 25, z: 12 });
+  addSegment(tiles, { x: 20, z: 12 }, { x: 25, z: 12 });
+  addSegment(tiles, { x: 25, z: 18 }, { x: 25, z: 24 });
+  addSegment(tiles, { x: 20, z: 20 }, { x: 25, z: 20 });
+  addSegment(tiles, { x: 12, z: 25 }, { x: 25, z: 25 });
+  addSegment(tiles, { x: 16, z: 21 }, { x: 16, z: 25 });
+  addSegment(tiles, { x: 21, z: 25 }, { x: 21, z: 25 });
   return uniqueTiles(tiles);
 }
 

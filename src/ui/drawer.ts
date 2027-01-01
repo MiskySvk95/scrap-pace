@@ -418,13 +418,11 @@ export function createDrawer(
             : state.equipment.BACK === "BACK_PACK_10"
               ? "XOR quiver"
               : "quiver/pack"
-          : slot === "HEAD" && state.equipment.HEAD
-            ? "mask"
-            : slot === "NECK" && state.equipment.NECK
-              ? "filter"
-              : slot === "BELT" && state.beltOwned && state.equipment.BELT === "belt_pack"
-                ? "owned+equipped"
-                : "";
+          : slot === "NECK" && state.equipment.NECK
+            ? "filter"
+            : slot === "BELT" && state.beltOwned && state.equipment.BELT === "belt_pack"
+              ? "owned+equipped"
+              : "";
       cell.innerHTML = `
         <strong>${slot}${locked ? " LOCK" : ""}</strong>
         <span>${itemId ? itemName(itemId) : "empty"}</span>

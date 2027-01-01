@@ -7,6 +7,7 @@ import {
   isTileInBounds,
   nearestApproachTile,
   nearestTileInWeaponRange,
+  nextPathStep,
   stepToward,
 } from "./movement.ts";
 
@@ -70,5 +71,18 @@ describe("tile movement", () => {
     expect(
       Math.max(Math.abs((stand?.x ?? 0) - target.x), Math.abs((stand?.z ?? 0) - target.z)),
     ).toBeLessThanOrEqual(6);
+  });
+
+  it("paths around blocked tiles instead of walking through them", () => {
+    const blocked = new Set(["17,16"]);
+    const step = nextPathStep(
+      { x: 16, z: 16 },
+      { x: 18, z: 16 },
+      bounds,
+      blocked,
+    );
+    expect(step.moved).toBe(true);
+    expect(step.position).not.toEqual({ x: 17, z: 16 });
+    expect(blocked.has(`${step.position.x},${step.position.z}`)).toBe(false);
   });
 });
